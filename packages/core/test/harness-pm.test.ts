@@ -292,8 +292,11 @@ it('continues in a new PM conversation when the resumed one runs out of context'
   expect(harness.store.getTask(task.id)!.status).toBe('awaiting_approval');
 });
 
-it('starts a new PM conversation when compaction left it above the compact threshold', async () => {
-  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), spec()]);
+const handoffTurn = () =>
+  turn('pm-thread', tool('handoff', { brief: 'Greeting job still open: next, verify it.' }));
+
+it('asks the old PM conversation for a handoff when compaction left it above the compact threshold', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), handoffTurn(), spec()]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   const pm = harness.store.listSessions(task.id).find((s) => s.role === 'pm')!;
@@ -306,8 +309,46 @@ it('starts a new PM conversation when compaction left it above the compact thres
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  expect(runs[1].args).not.toContain('--resume');
-  expect(runs[1].received[0]).toContain('sole user-facing coordinator');
+  expect(runs[1].args).toContain('--resume');
+  expect(runs[1].received[0]).toContain('Call handoff once');
+});
+
+it('starts the new PM conversation from the handoff brief', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), handoffTurn(), spec()]);
+  const task = await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  const pm = harness.store.listSessions(task.id).find((s) => s.role === 'pm')!;
+  harness.store.appendEvent(task.id, pm.id, 'compacted', {});
+  harness.store.appendEvent(task.id, pm.id, 'context', { kind: 'context', tokens: 40_000 });
+  harness.planFeedback(task.id, 'Use a short greeting.');
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(runs[2].args).not.toContain('--resume');
+  expect(runs[2].received[0]).toContain('sole user-facing coordinator');
+  expect(runs[2].received[0]).toContain('Greeting job still open: next, verify it.');
+});
+
+it('does not replay messages the retired PM conversation already handled', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), spec(), handoffTurn(), spec()]);
+  const task = await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  harness.planFeedback(task.id, 'Use a short greeting.');
+  await harness.waitForIdle();
+  const pm = harness.store.listSessions(task.id).find((s) => s.role === 'pm')!;
+  harness.store.appendEvent(task.id, pm.id, 'compacted', {});
+  harness.store.appendEvent(task.id, pm.id, 'context', { kind: 'context', tokens: 40_000 });
+  harness.planFeedback(task.id, 'Make it formal.');
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(runs[3].args).not.toContain('--resume');
+  expect(runs[3].received[0]).toContain('Make it formal.');
+  expect(runs[3].received[0]).not.toContain('Use a short greeting.');
 });
 
 it('resumes the PM conversation when compaction brought it below the compact threshold', async () => {

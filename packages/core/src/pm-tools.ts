@@ -244,6 +244,12 @@ export const PM_TOOLS = [
     ),
   },
   {
+    name: 'handoff',
+    description:
+      'PM only, and only when Harnessboard asks for it: write the brief a new PM conversation starts from once this one cannot be compacted any further. Keep unfinished work and decisions still in force; leave out completed work and resolved history. End your turn after calling it.',
+    inputSchema: fields({ brief: string }, ['brief']),
+  },
+  {
     name: 'accept',
     description:
       'Submit a completion report and wait for user review after inspecting actual code, architecture, functionality and verification evidence. This does not mark the task done. Requires no unfinished children and current clean HEAD.',
@@ -315,6 +321,7 @@ export async function pmTools(
                 'permission',
                 'forward_permission',
                 'accept',
+                'handoff',
                 'appoint_secretary',
                 'resolve_integration',
                 'edit_work',

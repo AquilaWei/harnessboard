@@ -2570,7 +2570,7 @@ export class Harness {
       thresholds: resolveThresholds(task.contextPolicy),
       wrapUp,
       // Every role: compacted only once its turn has ended, never in the middle of work.
-      compact: plan.role !== 'secretary',
+      compact: plan.role !== 'secretary' && !(plan as PmSessionPlan).noCompact,
       contextWindow: window,
       signal: plan.role === 'secretary' ? AbortSignal.any([signal, secretaryQuota.signal]) : signal,
       onEvent: (event) => {
