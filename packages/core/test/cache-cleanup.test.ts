@@ -167,3 +167,67 @@ it('rejects arbitrary directories even if the task record points there', async (
   harness.store.updateTask(task.id, { worktreePath: task.repoPath });
   await expect(harness.cleanupTask(task.id, true)).rejects.toThrow('managed worktree');
 });
+
+it('completion removes the PM worker worktrees of the task', async () => {
+  const worker = path.join(data, 'workers', String(task.id), 'work-1');
+  await mkdir(path.dirname(worker), { recursive: true });
+  await addWorktree(task.repoPath, worker, 'hb/worker-1', 'main');
+  harness.completeTask(task.id);
+  await harness.waitForCleanup();
+  expect(existsSync(worker)).toBe(false);
+});
+
+it('completion lets the repository forget a removed worker worktree', async () => {
+  const worker = path.join(data, 'workers', String(task.id), 'work-1');
+  await mkdir(path.dirname(worker), { recursive: true });
+  await addWorktree(task.repoPath, worker, 'hb/worker-1', 'main');
+  harness.completeTask(task.id);
+  await harness.waitForCleanup();
+  expect(await git(task.repoPath, ['worktree', 'list'])).not.toContain('work-1');
+});
+
+it('completion keeps the branch of a removed worker worktree', async () => {
+  const worker = path.join(data, 'workers', String(task.id), 'work-1');
+  await mkdir(path.dirname(worker), { recursive: true });
+  await addWorktree(task.repoPath, worker, 'hb/worker-1', 'main');
+  harness.completeTask(task.id);
+  await harness.waitForCleanup();
+  expect(await git(task.repoPath, ['branch', '--list', 'hb/worker-1'])).toContain('hb/worker-1');
+});
+
+it('completion removes the reviewer scratch and secretary folders of the task', async () => {
+  const scratch = path.join(data, 'review-scratch', String(task.id), 'session');
+  const secretary = path.join(data, 'pm-secretary', String(task.id));
+  await mkdir(scratch, { recursive: true });
+  await mkdir(secretary, { recursive: true });
+  harness.completeTask(task.id);
+  await harness.waitForCleanup();
+  expect([existsSync(scratch), existsSync(secretary)]).toEqual([false, false]);
+});
+
+it("completion leaves other tasks' worker worktrees alone", async () => {
+  const other = path.join(data, 'workers', String(task.id + 1), 'work-1');
+  await mkdir(other, { recursive: true });
+  harness.completeTask(task.id);
+  await harness.waitForCleanup();
+  expect(existsSync(other)).toBe(true);
+});
+
+it('restarting with an already completed task keeps its worker folders', async () => {
+  const worker = path.join(data, 'workers', String(task.id), 'work-1');
+  await mkdir(worker, { recursive: true });
+  harness.store.updateTask(task.id, { status: 'done' });
+  await harness.shutdown();
+  harness.store.close();
+  harness = Harness.open({ ...defaultConfig({}), dataDir: data });
+  await harness.start();
+  await harness.waitForCleanup();
+  expect(existsSync(worker)).toBe(true);
+});
+
+it('deleting a task removes its worker folders', async () => {
+  const worker = path.join(data, 'workers', String(task.id), 'work-1');
+  await mkdir(worker, { recursive: true });
+  await harness.deleteTask(task.id);
+  expect(existsSync(path.dirname(worker))).toBe(false);
+});

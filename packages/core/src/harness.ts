@@ -9,7 +9,7 @@ import type { TaskOperations, PmConfig } from '@harnessboard/shared';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AGENT_PROVIDERS,
@@ -1266,6 +1266,7 @@ export class Harness {
         await this.discardWorktree(task.repoPath, task.worktreePath);
       }
       await rm(this.evidenceDir(id), { recursive: true, force: true });
+      await this.discardTaskScratch(task);
       this.store.deleteTask(id);
       this.tokenWatch.clear(id);
       this.emit({ type: 'deleted', taskId: id });
@@ -1777,6 +1778,7 @@ export class Harness {
     await deleteMergedBranch(repo, branch, base);
     this.store.updateTask(id, { worktreePath: null });
     this.setStatus(id, 'done');
+    this.scheduleScratchCleanup(id);
     return { status: 'merged', ...record };
   }
 
@@ -1950,7 +1952,39 @@ export class Harness {
     if (!operation.enabled) throw new Error(operation.reason ?? 'Closing is unavailable');
     const task = this.setStatus(id, 'done');
     this.scheduleCleanup(id);
+    this.scheduleScratchCleanup(id);
     return task;
+  }
+
+  /**
+   * Removes what only a task's agents used while it ran: PM worker worktrees, reviewer
+   * scratch folders and the secretary's folder. Runs when a task becomes done, not for tasks
+   * that were already done, so folders from before this existed stay until deleted by hand.
+   * Branches stay, so worker commits remain reachable.
+   */
+  private scheduleScratchCleanup(id: number): void {
+    const task = this.requireTask(id);
+    // Queued with cache cleanup, so shutdown waits for it before storage closes.
+    this.cleanupQueue = this.cleanupQueue
+      .then(() => this.discardTaskScratch(task))
+      .catch((error: Error) => this.notice(id, `Workspace cleanup failed: ${error.message}`));
+  }
+
+  private async discardTaskScratch(task: Task): Promise<void> {
+    const workers = path.join(this.config.dataDir, 'workers', String(task.id));
+    const entries = existsSync(workers) ? await readdir(workers) : [];
+    for (const entry of entries) {
+      const dir = path.join(workers, entry);
+      // A worktree is removed through git so the repository forgets it too.
+      if (existsSync(path.join(dir, '.git'))) await this.discardWorktree(task.repoPath, dir);
+    }
+    for (const dir of [
+      workers,
+      ...['review-scratch', 'pm-secretary'].map((name) =>
+        path.join(this.config.dataDir, name, String(task.id)),
+      ),
+    ])
+      await rm(dir, { recursive: true, force: true });
   }
 
   /**
