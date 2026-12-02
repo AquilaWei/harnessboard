@@ -559,3 +559,19 @@ it('updates the Header immediately from a localAi live event', async () => {
     'Local AI: mellum2.1 · Running · Naming a branch · mellum2.1 · Queued: 3',
   );
 });
+
+it('waits longer to reload the board for agent output than for a task change', async () => {
+  vi.useFakeTimers();
+  title = 'Write the README';
+  act(() => streams.at(-1)!.emit('agent', '{"type":"agent","taskId":1,"sessionId":"s"}'));
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(container.textContent).not.toContain('Write the README');
+});
+
+it('reloads the board for agent output within three seconds', async () => {
+  vi.useFakeTimers();
+  title = 'Write the README';
+  act(() => streams.at(-1)!.emit('agent', '{"type":"agent","taskId":1,"sessionId":"s"}'));
+  await act(async () => vi.advanceTimersByTime(3000));
+  expect(container.textContent).toContain('Write the README');
+});
