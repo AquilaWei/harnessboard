@@ -78,7 +78,8 @@ are still running. If the model completes its turn without `finish_batch` or
 `escalate_pm`, the router hands that batch to the PM and keeps the secretary available;
 unanswered permissions remain pending.
 Failure, 60-second timeout or quota exhaustion escalates once and suspends secretary
-processing until PM reappointment. If no permitted local profile is available, a visible
+processing. After 10 minutes the next batch tries the same secretary again if its model is
+still permitted and its provider has quota; the PM can also reappoint one sooner. If no permitted local profile is available, a visible
 notice records that the PM handles events directly. Restart preserves appointment and
 cursor; expired permissions and worker questions cannot be answered again. Existing PM
 tasks adopt the router when their workflow next starts; running processes need a restart.

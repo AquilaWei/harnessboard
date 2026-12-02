@@ -291,6 +291,37 @@ it('suspends a failed secretary and escalates once instead of retrying its model
   expect(store.eventsOfKind(task.id, 'pm_secretary_escalation')).toHaveLength(1);
 });
 
+it('tries a failed secretary again once the retry pause has passed', async () => {
+  const assistant = secretary();
+  pending = [permission];
+  host.run = vi.fn(async () => ({ ...completed, reason: 'quota' as const }));
+  await assistant.handle();
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now + 10 * 60_000);
+  try {
+    await assistant.handle();
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(host.run).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a failed secretary failed while its provider waits for quota', async () => {
+  const assistant = secretary();
+  pending = [permission];
+  host.run = vi.fn(async () => ({ ...completed, reason: 'quota' as const }));
+  await assistant.handle();
+  host.blocked = () => true;
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now + 10 * 60_000);
+  try {
+    await assistant.handle();
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(pmSecretary(store, task.id)?.status).toBe('failed');
+});
+
 it('restores the appointment and skips completed batches after restart', async () => {
   const assistant = secretary();
   store.appendEvent(task.id, null, 'pm_progress', { message: 'Already handled' });

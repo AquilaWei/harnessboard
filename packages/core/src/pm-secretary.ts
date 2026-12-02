@@ -10,6 +10,12 @@ import { pmTools } from './pm-tools.js';
 import { readGuidelines } from './guidelines.js';
 import type { PendingEvents } from './pm-coalesce.js';
 
+/**
+ * How long a failed secretary rests before the next batch tries it again. Without a retry
+ * every routine event after one timeout or quota refusal goes to the PM's larger model.
+ */
+export const SECRETARY_RETRY_MS = 10 * 60_000;
+
 /** Durable appointment and status; secrets and CLI capabilities are never persisted. */
 export function pmSecretary(store: Store, taskId: number): PmSecretary | null {
   return (store.lastEvent(taskId, 'pm_secretary')?.data as PmSecretary | undefined) ?? null;
@@ -92,6 +98,27 @@ export class Secretary {
     if (profile.provider === 'gemini' || profile.sandbox === 'docker')
       throw new Error('Secretary requires a local Claude Code or Codex profile');
     if (this.host.blocked(agentId)) throw new Error('Secretary provider is waiting for quota');
+  }
+
+  /**
+   * The failed secretary set back to waiting once {@link SECRETARY_RETRY_MS} has passed and
+   * its model may still run; otherwise `state` unchanged, so the PM keeps the work.
+   */
+  private retry(state: PmSecretary): PmSecretary {
+    if (Date.now() - state.updatedAt < SECRETARY_RETRY_MS) return state;
+    try {
+      this.validate(state.agentId, state.model);
+    } catch {
+      // Not permitted or waiting for quota: staying failed is the complete answer.
+      return state;
+    }
+    const waiting: PmSecretary = {
+      ...state,
+      status: 'waiting',
+      summary: 'Trying the secretary again after its earlier failure.',
+    };
+    this.record(waiting);
+    return waiting;
   }
 
   /** Ensure execution has a first-line coordinator, without retrying a failed model. */
@@ -194,7 +221,7 @@ export class Secretary {
 
   /** Returns true only when the PM must make a decision. Concurrent events remain pending. */
   async handle(): Promise<boolean> {
-    const state = this.state;
+    const state = this.state?.status === 'failed' ? this.retry(this.state) : this.state;
     if (!state || state.status === 'failed' || this.signal.aborted) return true;
     const store = this.host.store;
     const since = this.cursor();
