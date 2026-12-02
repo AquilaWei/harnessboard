@@ -468,3 +468,15 @@ it('renders the PM note and permission controls for a forwarded PM permission', 
   expect(button('Allow once')).toBeDefined();
   expect(button('Deny')).toBeDefined();
 });
+
+describe('TaskDrawer events', () => {
+  it('when opened on the timeline expect no event request', async () => {
+    await renderDrawer(task({ workflow: 'pm' }));
+    expect(api.events).not.toHaveBeenCalled();
+  });
+
+  it('when opened on the team tab expect the events requested', async () => {
+    await renderDrawer(task({ workflow: 'pm' }), { initialTab: 'team' });
+    expect(api.events).toHaveBeenCalledWith(1, 0);
+  });
+});

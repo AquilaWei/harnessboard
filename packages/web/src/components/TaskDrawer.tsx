@@ -106,8 +106,14 @@ export function TaskDrawer({
 
   useEffect(() => {
     void loadTask();
-    void loadEvents();
-  }, [loadTask, loadEvents]);
+  }, [loadTask]);
+
+  // Only the team tab shows raw events; a long task has tens of thousands of them.
+  const teamOpen = useRef(tab === 'team');
+  teamOpen.current = tab === 'team';
+  useEffect(() => {
+    if (tab === 'team') void loadEvents();
+  }, [tab, loadEvents]);
 
   useEffect(() => {
     if (tab !== 'changes') return;
@@ -116,7 +122,7 @@ export function TaskDrawer({
   }, [tab, taskId, task?.status, onError]);
 
   const refresh = useThrottled(() => {
-    void loadEvents();
+    if (teamOpen.current) void loadEvents();
     void loadTask();
   }, 400);
   useLiveEvents((event: HarnessEvent) => {
