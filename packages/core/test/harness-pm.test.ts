@@ -16,6 +16,7 @@ import {
   tempDir,
   writeScenario,
   assistantText,
+  compactBoundary,
 } from './helpers.js';
 
 let harness: Harness;
@@ -365,6 +366,47 @@ it('resumes the PM conversation when compaction brought it below the compact thr
     .split('\n')
     .map((line) => JSON.parse(line));
   expect(runs[1].args).toContain('--resume');
+});
+
+it("keeps a PM conversation above the task's compact threshold when it is below the PM's own", async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), spec()]);
+  const task = await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  harness.setContextPolicy(task.id, { size: 'medium', compactPct: 30, pmCompactPct: 60 });
+  const pm = harness.store.listSessions(task.id).find((s) => s.role === 'pm')!;
+  harness.store.appendEvent(task.id, pm.id, 'compacted', {});
+  // 40%: over the task's 30% but under the PM's 60%, so the conversation can go on.
+  harness.store.appendEvent(task.id, pm.id, 'context', { kind: 'context', tokens: 40_000 });
+  harness.planFeedback(task.id, 'Use a short greeting.');
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(runs[1].received[0]).not.toContain('Call handoff once');
+});
+
+it("compacts a PM turn that ends above the PM's own compact threshold", async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
+    [
+      [
+        init('pm-thread'),
+        tool('propose_spec', { criteria: '- greeting works', message: 'Build the greeting.' }),
+        assistantText('Step complete', 45_000),
+        result('Step complete'),
+      ],
+      [compactBoundary(45_000, 4_000), result('')],
+    ],
+  ]);
+  // Workers never compact; only the PM's own threshold (40%) is below the turn's 45%.
+  harness.config.defaultContextPolicy = { size: 'medium', compactPct: 0, pmCompactPct: 40 };
+  await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(runs[0].received).toContain('/compact');
 });
 
 it('keeps a quota-waiting PM task waiting while its stopped worker is out of quota', () => {

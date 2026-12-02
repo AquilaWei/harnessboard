@@ -23,7 +23,7 @@ import {
   contextPct,
   isEffortId,
   isModelId,
-  resolveThresholds,
+  pmThresholds,
 } from '@harnessboard/shared';
 import type { HarnessConfig } from './config.js';
 import type { SessionPlan } from './workflow.js';
@@ -1775,7 +1775,7 @@ export class PmWorkflow {
    */
   private exhausted(session: Session): string | null {
     if (session.endReason === 'context_hard_limit') return 'PM conversation ran out of context';
-    const { compactPct } = resolveThresholds(this.task.contextPolicy);
+    const { compactPct } = pmThresholds(this.latest.contextPolicy);
     if (compactPct === null || !session.contextWindow) return null;
     const store = this.host.store;
     const readings = store

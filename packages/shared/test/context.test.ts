@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { contextPct, resolveThresholds } from '../src/context.js';
+import { contextPct, pmThresholds, resolveThresholds } from '../src/context.js';
 
 describe('resolveThresholds', () => {
   it('defaults to medium: soft 40, hard 50', () => {
@@ -57,6 +57,32 @@ describe('resolveThresholds', () => {
 
   it('rejects soft at or above hard', () => {
     expect(() => resolveThresholds({ softPct: 50, hardPct: 50 })).toThrow(RangeError);
+  });
+});
+
+describe('pmThresholds', () => {
+  it("uses the task's compact threshold when the PM has none", () => {
+    expect(pmThresholds({ compactPct: 35 }).compactPct).toBe(35);
+  });
+
+  it("uses the PM's own compact threshold when one is set", () => {
+    expect(pmThresholds({ compactPct: 30, pmCompactPct: 60 }).compactPct).toBe(60);
+  });
+
+  it('turns PM compaction off at 0', () => {
+    expect(pmThresholds({ pmCompactPct: 0 }).compactPct).toBeNull();
+  });
+
+  it("keeps the task's soft and hard limits", () => {
+    expect(pmThresholds({ pmCompactPct: 60 })).toMatchObject({ softPct: 40, hardPct: 50 });
+  });
+
+  it('rejects a PM compact threshold at the 90% safety limit', () => {
+    expect(() => resolveThresholds({ pmCompactPct: 90 })).toThrow(/PM compact threshold/);
+  });
+
+  it('rejects a negative PM compact threshold', () => {
+    expect(() => resolveThresholds({ pmCompactPct: -1 })).toThrow(/PM compact threshold/);
   });
 });
 

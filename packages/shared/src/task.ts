@@ -66,6 +66,12 @@ export interface ContextPolicy {
    * compaction. Adapters without compaction support still use the soft/hard limits.
    */
   compactPct?: number;
+  /**
+   * The PM's own compaction threshold, so its long conversation can compact at a different
+   * point than its workers. Absent means `compactPct`; 0 disables compaction for the PM.
+   * Changeable at any time: it applies from the PM's next turn.
+   */
+  pmCompactPct?: number;
   softPct?: number;
   hardPct?: number;
 }

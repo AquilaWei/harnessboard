@@ -23,6 +23,7 @@ import {
   isProfileId,
   presetRules,
   quotaPauseLevel,
+  pmThresholds,
   resolveThresholds,
   roleEffort,
   roleModel,
@@ -1175,7 +1176,7 @@ export class Harness {
       throw new Error('invalid context policy');
     if (!['small', 'medium', 'large'].includes(policy.size ?? 'medium'))
       throw new Error('invalid context size');
-    for (const value of [policy.softPct, policy.hardPct, policy.compactPct]) {
+    for (const value of [policy.softPct, policy.hardPct, policy.compactPct, policy.pmCompactPct]) {
       if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value)))
         throw new Error('context thresholds must be finite numbers');
     }
@@ -2605,7 +2606,10 @@ export class Harness {
         askPermission: plan.access === 'edit' && adapter.capabilities.permissionPrompts,
         readableDirs: plan.readableDirs ?? [],
       },
-      thresholds: resolveThresholds(task.contextPolicy),
+      thresholds:
+        plan.role === 'pm'
+          ? pmThresholds(task.contextPolicy)
+          : resolveThresholds(task.contextPolicy),
       wrapUp,
       // Every role: compacted only once its turn has ended, never in the middle of work.
       compact: plan.role !== 'secretary' && !(plan as PmSessionPlan).noCompact,

@@ -44,3 +44,53 @@ it('saves an edited budget for a running task without starting it again', async 
     await act(async () => root.unmount());
   }
 });
+
+it('saves the PM compact threshold for a PM task', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const task = {
+    id: 24,
+    status: 'running',
+    workflow: 'pm',
+    contextPolicy: { size: 'medium' },
+  } as TaskDetail;
+  try {
+    await act(async () =>
+      root.render(<TaskContextEditor task={task} onSaved={vi.fn()} onError={vi.fn()} />),
+    );
+    const input = container.querySelectorAll('input')[3]!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '60');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(api.setTaskContext).toHaveBeenLastCalledWith(24, {
+      size: 'medium',
+      softPct: 40,
+      hardPct: 50,
+      compactPct: 30,
+      pmCompactPct: 60,
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('shows no PM compact threshold for a task without a PM', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const task = { id: 25, status: 'running', contextPolicy: { size: 'medium' } } as TaskDetail;
+  try {
+    await act(async () =>
+      root.render(<TaskContextEditor task={task} onSaved={vi.fn()} onError={vi.fn()} />),
+    );
+    expect(container.querySelectorAll('input')).toHaveLength(3);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

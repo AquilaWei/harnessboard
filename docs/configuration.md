@@ -32,6 +32,11 @@ ends a turn early, so a runaway turn can not overflow the window. With compactio
 an agent that can not be compacted, the soft and hard thresholds apply within the turn.
 Emergency context handoffs and unavailable conversations can still require a fresh session.
 
+**PM compacting:** a PM task can give its PM conversation its own warning level with
+`pmCompactPct` (0–89; `0` disables it); without it the PM uses `compactPct`. The PM is
+only cut off at 90 %, so its level may lie above the task's hard limit. Change it at any
+time in the task's Details tab; it applies from the PM's next turn.
+
 ## Token spike protection
 
 Protection is enabled by default. Each task pauses as `paused_safety` when its reported

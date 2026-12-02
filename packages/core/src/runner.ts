@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { contextPct } from '@harnessboard/shared';
+import { COMPACT_SAFETY_PCT, contextPct } from '@harnessboard/shared';
 import type {
   AgentEvent,
   QuotaInfo,
@@ -64,12 +64,6 @@ export interface RunSessionOptions {
   onCompacted?: () => void;
   onStderr: (line: string) => void;
 }
-
-/**
- * Context use at which even a session that is compacted after its turn is ended mid-turn,
- * so a runaway turn does not overflow the window before it gets to compact.
- */
-const COMPACT_SAFETY_PCT = 90;
 
 /**
  * Runs one agent session for a single prompt and reports why it ended.

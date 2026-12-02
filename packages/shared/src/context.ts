@@ -12,6 +12,12 @@ export const HARD_GAP_PCT = 10;
 export const DEFAULT_TASK_SIZE: TaskSize = 'medium';
 /** Context use at which a session is compacted with `/compact` and continues. */
 export const DEFAULT_COMPACT_PCT = 30;
+/**
+ * Context use at which even a session that is compacted after its turn is ended mid-turn,
+ * so a runaway turn does not overflow the window before it gets to compact. A compacting
+ * session's effective hard limit is never below this.
+ */
+export const COMPACT_SAFETY_PCT = 90;
 
 export interface Thresholds {
   /** `null` when compaction is turned off (a policy `compactPct` of 0). */
@@ -36,10 +42,28 @@ export function resolveThresholds(policy: ContextPolicy): Thresholds {
   if (compact !== undefined && (compact < 0 || compact >= hardPct)) {
     throw new RangeError(`invalid compact threshold: ${compact}% (hard is ${hardPct}%)`);
   }
+  const pm = policy.pmCompactPct;
+  // A compacting PM is only cut off at the safety limit, so it may compact above `hardPct`.
+  if (pm !== undefined && (pm < 0 || pm >= COMPACT_SAFETY_PCT)) {
+    throw new RangeError(
+      `invalid PM compact threshold: ${pm}% (must be below ${COMPACT_SAFETY_PCT}%)`,
+    );
+  }
   // The default only applies where it comes before the hard limit (not with a low custom one).
   const compactPct =
     compact === undefined ? (DEFAULT_COMPACT_PCT < hardPct ? DEFAULT_COMPACT_PCT : null) : compact;
   return { compactPct: compactPct === 0 ? null : compactPct, softPct, hardPct };
+}
+
+/**
+ * The thresholds for a task's PM conversation: the task's, with the PM's own compaction
+ * threshold when one is set. Throws like {@link resolveThresholds}.
+ */
+export function pmThresholds(policy: ContextPolicy): Thresholds {
+  const thresholds = resolveThresholds(policy);
+  const pm = policy.pmCompactPct;
+  if (pm === undefined) return thresholds;
+  return { ...thresholds, compactPct: pm === 0 ? null : pm };
 }
 
 /** Context usage as a percentage of the window, rounded to one decimal. */
