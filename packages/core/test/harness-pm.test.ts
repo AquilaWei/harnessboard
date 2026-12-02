@@ -180,8 +180,8 @@ it('runs a secretary CLI for routine approval and wakes the PM only for delivery
     ),
     turn(
       'worker-thread',
-      askBash('check', 'cargo test', 'cargo test'),
-      askBash('check-again', 'cargo test', 'cargo test'),
+      askBash('check', 'node deploy.js', 'node deploy.js'),
+      askBash('check-again', 'node deploy.js', 'node deploy.js'),
       assistantText('Checking results', 100),
       { __write: { path: 'greeting.txt', content: 'hello\n' } },
       { __commit: 'feat: add greeting' },
@@ -218,7 +218,7 @@ it('runs a secretary CLI for routine approval and wakes the PM only for delivery
   expect(harness.store.getTask(task.id)?.permission.approvalRules).toEqual([
     expect.objectContaining({
       toolName: 'Bash',
-      input: { command: 'cargo test' },
+      input: { command: 'node deploy.js' },
       cwd: harness.store.getTask(task.id)!.worktreePath,
       actor: 'secretary',
       reusable: true,
@@ -512,7 +512,7 @@ it('wakes the PM to grant a worker permission once without a deadlock', async ()
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test')),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
     secretaryEscalation(),
     turn(
       'pm-thread',
@@ -538,7 +538,9 @@ it('wakes the PM to grant a worker permission once without a deadlock', async ()
     behavior: 'allow',
     rules: [],
   });
-  expect(harness.store.getTask(task.id)?.permission.allowedTools).not.toContain('Bash(make test)');
+  expect(harness.store.getTask(task.id)?.permission.allowedTools).not.toContain(
+    'Bash(node deploy.js)',
+  );
 });
 
 it('reopens specification discussion in the PM conversation without dispatching', async () => {
@@ -730,7 +732,9 @@ it('forwards a permission and records the user allowance before waking the PM', 
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test'), { __hang: true }),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js'), {
+      __hang: true,
+    }),
     secretaryEscalation(),
     turn(
       'pm-thread',
@@ -756,7 +760,7 @@ it('forwards a permission and records the user allowance before waking the PM', 
   harness.answerPermission(task.id, {
     requestId: request.requestId,
     behavior: 'allow',
-    rules: ['Bash(make test)'],
+    rules: ['Bash(node deploy.js)'],
     scope: 'task',
   });
   await vi.waitFor(() =>
@@ -773,10 +777,10 @@ it('forwards a permission and records the user allowance before waking the PM', 
   expect(harness.store.lastEvent(task.id, 'permission_decision')?.data).toMatchObject({
     actor: 'user',
     behavior: 'allow',
-    rules: ['Bash(make test)'],
+    rules: ['Bash(node deploy.js)'],
     scope: 'task',
   });
-  expect(harness.store.getTask(task.id)?.permission.allowedTools).toContain('Bash(make test)');
+  expect(harness.store.getTask(task.id)?.permission.allowedTools).toContain('Bash(node deploy.js)');
   expect(harness.store.lastEvent(task.id, 'pm_permission_user')?.data).toMatchObject({
     requestId: request.requestId,
     behavior: 'allow',
@@ -786,7 +790,7 @@ it('forwards a permission and records the user allowance before waking the PM', 
     'Forwarded permission events',
   );
   expect(received).toContainEqual({
-    answer: { behavior: 'allow', updatedInput: { command: 'make test' } },
+    answer: { behavior: 'allow', updatedInput: { command: 'node deploy.js' } },
   });
 });
 
@@ -794,7 +798,9 @@ it('delivers a user denial and its message to the worker and PM', async () => {
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test'), { __hang: true }),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js'), {
+      __hang: true,
+    }),
     secretaryEscalation(),
     turn(
       'pm-thread',
@@ -848,7 +854,7 @@ it('invalidates a forwarded permission when its worker is cancelled and wakes th
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test')),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
     secretaryEscalation(),
     turn(
       'pm-thread',
@@ -887,7 +893,7 @@ it('keeps a pending non-forwarded PM permission inaccessible to direct user deci
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test')),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
     secretaryEscalation(),
     turn('pm-thread', tool('ask_user', { message: 'Which greeting?' })),
   ]);
@@ -933,7 +939,7 @@ it('invalidates a forwarded permission when the entire task stops', async () => 
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
-    turn('worker-thread', askBash('worker-request', 'make test', 'make test')),
+    turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
     secretaryEscalation(),
     turn(
       'pm-thread',

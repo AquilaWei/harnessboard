@@ -112,3 +112,26 @@ it('reuses a persisted task rule after the harness restarts', async () => {
   ).resolves.toEqual({ behavior: 'allow' });
   expect(harness.permissionRequests(taskId)).toEqual([]);
 });
+
+it('allows a routine build in a PM worker worktree without asking', async () => {
+  const worker = path.join(dataDir, 'workers', String(taskId), 'work-1');
+  await expect(
+    harness['askPermission'](taskId, 'worker', 'claude-code', event, worker),
+  ).resolves.toEqual({ behavior: 'allow' });
+  expect(harness.permissionRequests(taskId)).toEqual([]);
+});
+
+it('records a routine allowance as automatic with its kind', async () => {
+  const worker = path.join(dataDir, 'workers', String(taskId), 'work-1');
+  await harness['askPermission'](taskId, 'worker', 'claude-code', event, worker);
+  expect(harness.store.eventsOfKind(taskId, 'permission_decision')[0]?.data).toMatchObject({
+    behavior: 'allow',
+    auto: true,
+    routine: 'build',
+  });
+});
+
+it('still asks about a routine build outside the task directories', () => {
+  void harness['askPermission'](taskId, 'worker', 'claude-code', event, '/elsewhere');
+  expect(harness.permissionRequests(taskId)).toHaveLength(1);
+});

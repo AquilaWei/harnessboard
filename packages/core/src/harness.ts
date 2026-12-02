@@ -99,6 +99,7 @@ import type { SessionOutcome } from './runner.js';
 import { dueForRetry, promotable, quotaBlocks, quotaFreeAt, startable } from './scheduler.js';
 import { Store } from './store.js';
 import { riskOf } from './risk.js';
+import { routineCommand } from './command-class.js';
 import { approvalInput, matchingApproval, reusableApproval } from './task-approval.js';
 import { Workflow } from './workflow.js';
 import type { SessionPlan } from './workflow.js';
@@ -2673,18 +2674,25 @@ export class Harness {
     };
     const exactRule = matchingApproval(request, task.permission.approvalRules ?? []);
     const allowed = [...task.permission.allowedTools, ...this.config.allowedTools];
+    const command = shellCommand(provider, toolName, event.input);
     const covered =
       provider === 'codex' && event.input.rpcMethod === 'item/commandExecution/requestApproval'
         ? typeof event.input.approvalRisk !== 'string' &&
-          matchingCodexRules(String(event.input.command ?? ''), allowed).length > 0
+          matchingCodexRules(command ?? '', allowed).length > 0
         : suggestedRules.length > 0 && suggestedRules.every((rule) => allowed.includes(rule));
-    if (exactRule || covered || (auto && risk === null && task.workflow !== 'pm')) {
+    // PM workers ask about every command; routine reads, builds and tests need no decision.
+    const routine =
+      task.workflow === 'pm' && risk === null && command !== null
+        ? routineCommand(command, request.cwd ?? cwd, this.taskRoots(task))
+        : null;
+    if (exactRule || covered || routine || (auto && risk === null && task.workflow !== 'pm')) {
       this.recordDecision(taskId, request, {
         behavior: 'allow',
         rules: [],
         message: null,
         auto: true,
         ...(exactRule ? { sourceRuleId: exactRule.id } : {}),
+        ...(routine && !exactRule && !covered ? { routine } : {}),
       });
       return Promise.resolve({ behavior: 'allow' });
     }
@@ -2696,6 +2704,12 @@ export class Harness {
       if (task.workflow !== 'pm') this.setStatus(taskId, 'awaiting_permission');
       this.pms.get(taskId)?.notify('routine');
     });
+  }
+
+  /** The directories a task's agents work in: its worktree and its PM workers' worktrees. */
+  private taskRoots(task: Task): string[] {
+    const workers = path.join(this.config.dataDir, 'workers', String(task.id));
+    return task.worktreePath ? [task.worktreePath, workers] : [workers];
   }
 
   /** Marks a pending PM request as user-owned; exact session and time prevent stale approval. */
@@ -3026,4 +3040,17 @@ function optionalText(value: unknown, field: string): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string') throw new Error(`${field} must be text`);
   return value;
+}
+
+/** The shell command a permission request would run, or `null` when it is not one. */
+function shellCommand(
+  provider: AgentProvider,
+  toolName: string,
+  input: Record<string, unknown>,
+): string | null {
+  const isCommand =
+    provider === 'codex'
+      ? input.rpcMethod === 'item/commandExecution/requestApproval'
+      : toolName === 'Bash';
+  return isCommand && typeof input.command === 'string' ? input.command : null;
 }

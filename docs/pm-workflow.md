@@ -222,7 +222,21 @@ Worker results return through their parent; the PM also receives compact status 
 for supervision. Cancelling a job cancels its descendants and retains files and evidence.
 A parent cannot complete with unfinished children, and final acceptance checks the entire tree.
 
-Explicit existing tool rules still apply. Other worker permission requests go to the PM,
+Explicit existing tool rules still apply. Routine shell commands are allowed without
+asking anyone, and the history marks them as routine:
+
+- **Reads**, such as `git status`, `ls`, `cat`, `grep` or `sed -n 1,40p`.
+- **Builds and tests**, such as `cargo test`, `pnpm build` or `pytest`. They count as routine
+  only when they run inside the task's worktree or a worker's worktree.
+
+A command stops being routine when any of these is true:
+
+- It reads a credential store, such as `~/.ssh` or `~/.config`.
+- It writes outside those worktrees or the temporary folder.
+- It uses shell syntax the harness cannot check, such as variables, command substitution or
+  here-documents.
+
+Other worker permission requests go to the PM,
 which can approve and persist the exact task operation, deny it with a reason, or use `forward_permission` when the
 impact or authorization is unclear. It cannot add permanent global rules through its
 permission tool. User decisions and PM decisions are separately attributed in history.

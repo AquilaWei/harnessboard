@@ -143,4 +143,9 @@ export interface PermissionDecisionRecord {
    * it, or the task auto-approves and it was not risky.
    */
   auto: boolean;
+  /**
+   * Set when a PM task's request was allowed only because it is a routine read or build/test
+   * command inside the task's directories.
+   */
+  routine?: 'read' | 'build';
 }
