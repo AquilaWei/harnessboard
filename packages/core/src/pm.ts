@@ -1660,6 +1660,47 @@ export class PmWorkflow {
     for (const work of this.works.filter((w) => w.parentWorkId === id)) this.cancelTree(work.id);
   }
 
+  /**
+   * The live state a PM turn shows: worker capacity, the work tree and pending permissions.
+   * Given the fingerprints of the conversation's previous turn, a part that has not changed
+   * is reduced to one line and the work tree to the work that changed, since the
+   * conversation still holds the earlier copy. Without them everything is sent in full.
+   */
+  private liveState(previous: LiveFingerprints | undefined): {
+    profiles: string;
+    works: string;
+    permissions: string;
+    fingerprints: LiveFingerprints;
+  } {
+    const profiles = this.profiles();
+    const works = this.snapshot(null) as { id: string }[];
+    const permissions = this.host.permissions(this.task.id);
+    const fingerprints: LiveFingerprints = {
+      profiles: digest(profiles),
+      permissions: digest(permissions),
+      works: Object.fromEntries(works.map((work) => [work.id, digest(work)])),
+    };
+    const changed = works.filter(
+      (work) => previous?.works[work.id] !== fingerprints.works[work.id],
+    );
+    return {
+      profiles:
+        previous?.profiles === fingerprints.profiles
+          ? 'Available worker capacity: unchanged since your previous turn.'
+          : `Available worker capacity (live snapshot; call profiles again before dispatch):\n${JSON.stringify(profiles)}`,
+      works: !previous
+        ? `Current work tree (authoritative, overrides old conversation claims):\n${JSON.stringify(works)}`
+        : changed.length === 0
+          ? 'Current work tree: unchanged since your previous turn.'
+          : `Current work tree changes since your previous turn (authoritative; work not listed is unchanged):\n${JSON.stringify(changed)}`,
+      permissions:
+        previous?.permissions === fingerprints.permissions
+          ? 'Pending permissions: unchanged since your previous turn.'
+          : `Pending permissions:\n${JSON.stringify(permissions)}`,
+      fingerprints,
+    };
+  }
+
   private snapshot(caller: string | null): unknown[] {
     return this.visibleWorks(caller).map((w) => ({
       id: w.id,
@@ -1891,10 +1932,10 @@ export class PmWorkflow {
       ? ((before.data as { fingerprints?: Record<string, string> }).fingerprints ?? {})
       : {};
     const fingerprints = Object.fromEntries(
-      Object.entries(context).map(([key, value]) => [
-        key,
-        createHash('sha256').update(JSON.stringify(value)).digest('hex'),
-      ]),
+      Object.entries(context).map(([key, value]) => [key, digest(value)]),
+    );
+    const live = this.liveState(
+      known ? (before.data as { live?: LiveFingerprints }).live : undefined,
     );
     const changed = Object.fromEntries(
       Object.entries(context).filter(([key]) => old[key] !== fingerprints[key]),
@@ -1976,11 +2017,16 @@ export class PmWorkflow {
             `Specification/rule updates (content hashes tracked per conversation):\n${JSON.stringify({ changed, removed })}`,
           ]
         : []),
-      PROVIDER_BALANCE,
-      `Available worker capacity (live snapshot; call profiles again before dispatch):\n${JSON.stringify(this.profiles())}`,
-      `Current work tree (authoritative, overrides old conversation claims):\n${JSON.stringify(this.snapshot(null))}`,
-      'Worker execution messages are filtered by the secretary first. When it escalates uncertainty, personally answer or direct the original worker with continue_work. Retain all technical decisions and final review.',
-      'If work failed or stopped, inspect preserved changes and continue or reassign within the approved scope. Do not claim inactive workers are running. Never ask for approval again unless scope changed.',
+      // Standing guidance is already in a conversation that read it; only live state repeats.
+      ...(!known
+        ? [
+            PROVIDER_BALANCE,
+            'Worker execution messages are filtered by the secretary first. When it escalates uncertainty, personally answer or direct the original worker with continue_work. Retain all technical decisions and final review.',
+            'If work failed or stopped, inspect preserved changes and continue or reassign within the approved scope. Do not claim inactive workers are running. Never ask for approval again unless scope changed.',
+          ]
+        : []),
+      live.profiles,
+      live.works,
       ...(this.correction
         ? [
             'Corrective turn: take a concrete next step. No executable worker means waiting is invalid. Continue/dispatch work, inspect and accept if complete, or ask a specific necessary question. Ending without action will fail coordination.',
@@ -1994,7 +2040,7 @@ export class PmWorkflow {
           .filter((event) => event.id > since)
           .map((event) => event.data),
       )}`,
-      `Pending permissions:\n${JSON.stringify(this.host.permissions(this.task.id))}`,
+      live.permissions,
       `Secretary:\n${JSON.stringify(
         secretary
           ? {
@@ -2015,6 +2061,7 @@ export class PmWorkflow {
     const marker = store.appendEvent(this.task.id, this.pmSessionId, 'pm_turn', {
       hash,
       fingerprints,
+      live: live.fingerprints,
     });
     const start = await optionalHeadCommit(this.task.worktreePath!);
     const status = await porcelainStatus(this.task.worktreePath!);
@@ -2069,4 +2116,16 @@ export class PmWorkflow {
       this.host.notice(this.task.id, `PM ended: ${outcome.reason}. ${outcome.detail ?? ''}`);
     }
   }
+}
+
+/** What a PM turn showed of the live state, as content hashes. */
+interface LiveFingerprints {
+  profiles: string;
+  permissions: string;
+  /** Hash of each work item's snapshot entry, by work id. */
+  works: Record<string, string>;
+}
+
+function digest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }

@@ -254,9 +254,17 @@ request for user approval.
 
 ## Context and acceptance
 
-PM turns receive an authoritative compact work-tree snapshot on every turn, plus new
-progress/escalations, user messages and changed specification/rule content. Content hashes track the specification, configured rule documents and worker
-pool per PM conversation. Worker continuations similarly avoid resending unchanged job
+The first turn of a PM conversation gets the full picture: an authoritative compact
+work-tree snapshot, worker capacity and pending permissions.
+
+Each later turn of that conversation gets:
+
+- only the jobs whose snapshot changed;
+- one "unchanged" line for capacity and permissions when they did not change;
+- new progress and escalations, user messages, and changed specification or rule content.
+
+After a compaction the full live state is sent again. Content hashes track the
+specification, configured rule documents and worker pool per PM conversation. Worker continuations similarly avoid resending unchanged job
 instructions and rules. Compaction restores required context. Original documents and
 full evidence remain available when correctness requires inspection; the harness cannot
 prevent a model from rereading repository files of its own accord.

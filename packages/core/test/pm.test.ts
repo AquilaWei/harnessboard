@@ -1676,3 +1676,81 @@ it('uses a validated local commit draft and returns the changelog without writin
     expect(await readdir(task.worktreePath!)).not.toContain('CHANGELOG.md');
   });
 });
+
+function savedWork(id: string, summary: string) {
+  store.appendEvent(task.id, null, 'pm_work', {
+    ...input,
+    id,
+    parentSessionId: 'saved-pm',
+    sessionId: null,
+    model: null,
+    effort: null,
+    status: 'completed',
+    summary,
+    evidence: null,
+    since: null,
+    head: null,
+    execution: 'managed',
+  });
+}
+
+/** Runs one PM turn resuming the completed `saved-pm` conversation; returns its prompt. */
+async function resumedTurnPrompt(): Promise<string> {
+  store.endSession('saved-pm', 'completed');
+  const turn = new AbortController();
+  const workflow = new PmWorkflow(host, store.getTask(task.id)!, turn.signal);
+  let prompt = '';
+  host.run = async (_task, plan) => {
+    prompt = plan.prompt;
+    turn.abort();
+    return outcome;
+  };
+  await workflow.run();
+  return prompt;
+}
+
+function savedConversation() {
+  store.startSession('saved-pm', task.id, 'pm', 'claude', 'saved-pm');
+  store.appendEvent(task.id, 'saved-pm', 'pm_turn', { hash: 'previous', fingerprints: {} });
+}
+
+it('sends only the work that changed since the previous turn of a resumed PM conversation', async () => {
+  savedWork('first-work', 'First survey finished');
+  savedConversation();
+  await resumedTurnPrompt();
+  savedWork('second-work', 'Second survey finished');
+  const prompt = await resumedTurnPrompt();
+  expect(prompt).toContain('Second survey finished');
+  expect(prompt).not.toContain('First survey finished');
+});
+
+it('says the work tree is unchanged when no work changed since the previous turn', async () => {
+  savedWork('first-work', 'First survey finished');
+  savedConversation();
+  await resumedTurnPrompt();
+  expect(await resumedTurnPrompt()).toContain(
+    'Current work tree: unchanged since your previous turn.',
+  );
+});
+
+it('says pending permissions are unchanged when none changed since the previous turn', async () => {
+  savedConversation();
+  await resumedTurnPrompt();
+  expect(await resumedTurnPrompt()).toContain(
+    'Pending permissions: unchanged since your previous turn.',
+  );
+});
+
+it('leaves standing provider guidance out of a resumed PM turn', async () => {
+  savedConversation();
+  await resumedTurnPrompt();
+  expect(await resumedTurnPrompt()).not.toContain('Optimize total delivery tokens');
+});
+
+it('sends the full work tree again after the conversation was compacted', async () => {
+  savedWork('first-work', 'First survey finished');
+  savedConversation();
+  await resumedTurnPrompt();
+  store.appendEvent(task.id, 'saved-pm', 'compacted', {});
+  expect(await resumedTurnPrompt()).toContain('First survey finished');
+});
