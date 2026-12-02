@@ -117,6 +117,9 @@ const MIGRATIONS = [
    CREATE INDEX events_task_kind ON events(task_id, kind, id);`,
   `ALTER TABLE tasks ADD COLUMN english_title TEXT;
    ALTER TABLE tasks ADD COLUMN branch_slug TEXT;`,
+  // The last quota reading across all tasks is looked up at start; without this it reads
+  // the whole event log from disk.
+  `CREATE INDEX IF NOT EXISTS events_kind ON events(kind, id);`,
 ];
 
 /** A device's Web Push subscription, with the device it reaches. */

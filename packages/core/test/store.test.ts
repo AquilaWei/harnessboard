@@ -31,7 +31,7 @@ describe('Store', () => {
     const version = db.prepare('PRAGMA user_version').get()!.user_version as number;
     db.exec(`DROP INDEX events_session_kind; DROP INDEX events_task_kind;
       ALTER TABLE tasks DROP COLUMN english_title; ALTER TABLE tasks DROP COLUMN branch_slug;
-      PRAGMA user_version = ${version - 2};`);
+      DROP INDEX events_kind; PRAGMA user_version = ${version - 3};`);
     db.close();
     const upgraded = new Store(file);
     try {
@@ -61,6 +61,23 @@ describe('Store', () => {
         )
         .all('session', 'result');
       expect(plan.map((row) => row.detail).join(' ')).toContain('USING INDEX events_session_kind');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('uses an index when looking up the latest event of a kind across tasks', () => {
+    const file = path.join(tempDir('db'), 'harness.db');
+    new Store(file).close();
+    const db = new DatabaseSync(file);
+    try {
+      const plan = db
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT e.* FROM events e JOIN sessions s ON s.id = e.session_id
+           WHERE e.kind = ? AND s.agent_id IN (?) ORDER BY e.id DESC LIMIT 1`,
+        )
+        .all('quota', 'claude');
+      expect(plan.map((row) => row.detail).join(' ')).toContain('USING INDEX events_kind');
     } finally {
       db.close();
     }
