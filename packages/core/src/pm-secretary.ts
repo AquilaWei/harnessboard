@@ -502,10 +502,25 @@ export class Secretary {
       escalated: batch.escalated,
     });
     if (batch.escalated)
+      // The PM sees full work and permissions in its live state; these name what to look at.
       this.host.store.appendEvent(this.taskId, sessionId, 'pm_secretary_escalation', {
         message: batch.summary,
-        workers: batch.workers,
-        permissions: batch.permissions,
+        workers: batch.workers.map((w) => ({
+          id: w.id,
+          sessionId: w.sessionId,
+          status: w.status,
+          updatedAt: w.updatedAt,
+          summary: w.summary && w.summary.length > 600 ? w.summary.slice(0, 550) : w.summary,
+          evidence: w.evidence,
+        })),
+        permissions: batch.permissions.map((p) => ({
+          requestId: p.requestId,
+          sessionId: p.sessionId,
+          ts: p.ts,
+          toolName: p.toolName,
+          summary: p.summary,
+          risk: p.risk,
+        })),
       });
   }
 

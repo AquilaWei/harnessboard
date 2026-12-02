@@ -908,3 +908,27 @@ it('rejects a secretary decision when a live batch permission was forwarded to t
   expect(await assistant.handle()).toBe(true);
   expect(host.answer).not.toHaveBeenCalled();
 });
+
+it('names an escalated permission without copying its tool input', async () => {
+  const assistant = secretary();
+  pending = [{ ...permission, input: { command: 'cargo test', cwd: '/repo' } }];
+  host.run = vi.fn(async (_task, plan) => {
+    await rpc(plan, 'escalate_pm', { message: 'Need a PM decision.' });
+    return completed;
+  });
+  await assistant.handle();
+  expect(store.lastEvent(task.id, 'pm_secretary_escalation')?.data).toEqual({
+    message: 'Need a PM decision.',
+    workers: [],
+    permissions: [
+      {
+        requestId: 'r1',
+        sessionId: 'worker-session',
+        ts: 100,
+        toolName: 'Bash',
+        summary: 'cargo test',
+        risk: null,
+      },
+    ],
+  });
+});
