@@ -507,6 +507,47 @@ it('hands shared write access to a child and resumes its parent after child comp
   expect(pmWork(store, task.id)[1]?.parentWorkId).toBe(pmWork(store, task.id)[0]?.id);
 });
 
+it('lists the children once when a parent worker resumes after child completion', async () => {
+  let dispatched = false;
+  let parentTurn = 0;
+  let resumed = '';
+  host.run = async (_task, plan, id) => {
+    store.setAgentSessionId(id, id);
+    if (plan.role === 'secretary') {
+      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
+      return outcome;
+    }
+    if (plan.role === 'pm') {
+      if (pmQuestion(store, task.id)) return outcome;
+      if (!dispatched) {
+        dispatched = true;
+        await engine.call('dispatch', input);
+        await engine.call('wait', {});
+      } else if (pmWork(store, task.id).some((w) => w.status !== 'completed')) {
+        await engine.call('wait', {});
+      } else {
+        await engine.call('ask_user', { message: 'Please inspect the result.' });
+      }
+      return outcome;
+    }
+    const work = pmWork(store, task.id).find((w) => w.sessionId === id)!;
+    if (work.parentWorkId) {
+      await git(task.worktreePath!, ['commit', '--allow-empty', '-m', 'feat: complete child work']);
+      return outcome;
+    }
+    parentTurn++;
+    if (parentTurn === 1) {
+      await workerTool(plan, 'dispatch', { ...input, goal: 'Child edit' });
+      await workerTool(plan, 'wait');
+    } else {
+      resumed = plan.prompt;
+    }
+    return outcome;
+  };
+  await engine.run();
+  expect(resumed.split('"goal":"Child edit"')).toHaveLength(2);
+});
+
 it('does not allow a read-only worker to delegate write access or PM decisions', async () => {
   host.run = async (_task, plan) => {
     if (plan.role === 'secretary') {

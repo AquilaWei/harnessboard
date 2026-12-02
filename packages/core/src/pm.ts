@@ -1446,8 +1446,8 @@ export class PmWorkflow {
         if (signal.aborted) break;
         message = [
           this.replies.get(work.id) ?? '',
+          // The worker prompt appends the current children; listing them here would repeat it.
           'Resume your assigned work. Inspect child results and integrate/verify them before completing.',
-          JSON.stringify(this.snapshot(work.id)),
         ].join('\n');
         this.replies.delete(work.id);
         work = { ...this.work(work.id), status: 'queued' };
