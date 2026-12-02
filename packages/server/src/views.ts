@@ -102,6 +102,8 @@ export function taskView(task: Task, harness: Harness): TaskView {
           secretary: secretary
             ? {
                 ...secretary,
+                // Older states also listed them; the session table is complete for all.
+                sessionIds: sessions.filter((s) => s.role === 'secretary').map((s) => s.id),
                 provider: config.agents[secretary.agentId]?.provider ?? secretary.agentId,
                 usage: taskUsage(
                   task.id,

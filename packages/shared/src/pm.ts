@@ -33,6 +33,10 @@ export interface PmSecretary {
   model: string | null;
   effort: string | null;
   status: 'waiting' | 'running' | 'failed';
+  /**
+   * The batch sessions, in order. Stored states keep this empty (older ones listed them);
+   * the task view fills it from the session table.
+   */
   sessionIds: string[];
   summary: string | null;
   updatedAt: number;

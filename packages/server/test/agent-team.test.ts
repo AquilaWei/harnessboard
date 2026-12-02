@@ -175,6 +175,24 @@ it('counts fresh secretary batches separately from PM and worker usage', () => {
   expect(view.usage.tokens?.input).toBe(130);
 });
 
+it('lists every secretary batch session even when the stored state names none', () => {
+  store.startSession('pm', task.id, 'pm', 'claude', 'pm');
+  store.startSession('secretary-one', task.id, 'secretary', 'claude', 's1');
+  store.startSession('secretary-two', task.id, 'secretary', 'claude', 's2');
+  store.appendEvent(task.id, null, 'pm_secretary', {
+    id: 'assistant',
+    parentSessionId: 'pm',
+    agentId: 'claude',
+    model: 'small',
+    effort: null,
+    status: 'waiting',
+    sessionIds: [],
+    summary: 'Recorded routine approvals.',
+    updatedAt: 3000,
+  });
+  expect(taskView(task, harness).secretary?.sessionIds).toEqual(['secretary-one', 'secretary-two']);
+});
+
 it('keeps internal PM permissions out of user actions while showing the reviewer', () => {
   store.appendEvent(task.id, 'worker-new', 'pm_work', work);
   harness.permissionRequests = () =>

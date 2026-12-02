@@ -325,7 +325,8 @@ export class Secretary {
       if (this.signal.aborted) return false;
       if (active.interrupted) return true;
       store.startSession(sessionId, this.taskId, 'secretary', state.agentId, null);
-      this.record({ ...state, status: 'running', sessionIds: [...state.sessionIds, sessionId] });
+      // The batch sessions are listed from the session table; the state stays a fixed size.
+      this.record({ ...state, status: 'running' });
       store.appendEvent(this.taskId, sessionId, 'pm_secretary_batch', {
         through: batch.through,
         permissions: batch.permissions,
