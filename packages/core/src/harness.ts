@@ -222,6 +222,8 @@ export class Harness {
   readonly localAi: LocalAiService;
   readonly pricing: PricingService;
   private readonly quotas = new Map<AgentProvider, QuotaInfo>();
+  /** The context reading last stored per session, so a repeated one is not stored again. */
+  private readonly lastContext = new Map<string, number>();
   /** Running sessions the pause level stops, by session id, with the platform they use. */
   private readonly quotaStops = new Map<string, { provider: AgentProvider; stop: () => void }>();
   private readonly adapters = new Map<string, AgentAdapter>();
@@ -2941,7 +2943,19 @@ export class Harness {
     // A permission request is recorded by askPermission, without the tool's full input. A tool
     // result only feeds the PM watchdog: its output is neither stored nor shown.
     if (event.kind === 'tool_result') return;
-    if (event.kind !== 'permission_request') {
+    // A reading that repeats the last one says nothing new; agents report one per message.
+    if (event.kind === 'context' && this.lastContext.get(sessionId) === event.tokens) return;
+    if (
+      event.kind === 'quota' &&
+      JSON.stringify(this.quotas.get(provider)) === JSON.stringify(event.quota)
+    ) {
+      this.pauseOverQuota(provider, Date.now());
+      return;
+    }
+    if (event.kind === 'context') this.lastContext.set(sessionId, event.tokens);
+    if (event.kind === 'compact' || event.kind === 'result') this.lastContext.delete(sessionId);
+    // Live usage is kept in memory and shown from there; the final `usage` event is the record.
+    if (event.kind !== 'permission_request' && event.kind !== 'usage_update') {
       this.store.appendEvent(taskId, sessionId, event.kind, event);
     }
     if (event.kind === 'quota') this.quotas.set(provider, event.quota);

@@ -9,6 +9,7 @@ import {
   FAKE_CLAUDE,
   assistantText,
   compactBoundary,
+  rateLimit,
   init,
   makeRepo,
   result,
@@ -120,5 +121,45 @@ describe('a chat reply', () => {
     expect(usageOf(task.id).map((u) => (u.usage as { costUsd: number }).costUsd)).toEqual([
       0.02, 0.04,
     ]);
+  });
+});
+
+describe('repeated readings during a run', () => {
+  it('store a context reading once while it does not change', async () => {
+    scenario([[init(), assistantText('a', 10_000), assistantText('b', 10_000), result('done')]]);
+    const task = await create();
+    expect(harness.store.eventsOfKind(task.id, 'context')).toHaveLength(1);
+  });
+
+  it('store a context reading again once it changes', async () => {
+    scenario([[init(), assistantText('a', 10_000), assistantText('b', 12_000), result('done')]]);
+    const task = await create();
+    expect(harness.store.eventsOfKind(task.id, 'context')).toHaveLength(2);
+  });
+
+  it('keep no live usage updates in the task history', async () => {
+    const counted = assistantText('a', 10_000);
+    scenario([
+      [
+        init(),
+        { ...counted, message: { ...counted.message, id: 'msg-1', model: 'test-model' } },
+        usageResult('done', 10, 5, 0.01),
+      ],
+    ]);
+    const task = await create();
+    expect(harness.store.eventsOfKind(task.id, 'usage_update')).toHaveLength(0);
+  });
+
+  it('store an unchanged quota reading once', async () => {
+    scenario([
+      [
+        init(),
+        rateLimit('allowed', 0.2, 2_000_000_000),
+        rateLimit('allowed', 0.2, 2_000_000_000),
+        result('done'),
+      ],
+    ]);
+    const task = await create();
+    expect(harness.store.eventsOfKind(task.id, 'quota')).toHaveLength(1);
   });
 });
