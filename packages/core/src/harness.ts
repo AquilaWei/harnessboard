@@ -2679,7 +2679,8 @@ export class Harness {
       provider === 'codex' && event.input.rpcMethod === 'item/commandExecution/requestApproval'
         ? typeof event.input.approvalRisk !== 'string' &&
           matchingCodexRules(command ?? '', allowed).length > 0
-        : suggestedRules.length > 0 && suggestedRules.every((rule) => allowed.includes(rule));
+        : (suggestedRules.length > 0 && suggestedRules.every((rule) => allowed.includes(rule))) ||
+          (command !== null && matchingCodexRules(command, allowed.map(prefixRule)).length > 0);
     // PM workers ask about every command; routine reads, builds and tests need no decision.
     const routine =
       task.workflow === 'pm' && risk === null && command !== null
@@ -3053,4 +3054,9 @@ function shellCommand(
       ? input.rpcMethod === 'item/commandExecution/requestApproval'
       : toolName === 'Bash';
   return isCommand && typeof input.command === 'string' ? input.command : null;
+}
+
+/** Claude's `Bash(cargo test:*)` rule spelling, as the ` *` prefix form the matcher reads. */
+function prefixRule(rule: string): string {
+  return rule.replace(/^(Bash\(.*):\*\)$/, '$1 *)');
 }

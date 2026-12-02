@@ -135,3 +135,15 @@ it('still asks about a routine build outside the task directories', () => {
   void harness['askPermission'](taskId, 'worker', 'claude-code', event, '/elsewhere');
   expect(harness.permissionRequests(taskId)).toHaveLength(1);
 });
+
+it("lets a global rule in Claude's colon spelling cover a longer command", async () => {
+  harness.updateSettings({ allowedTools: ['Bash(node:*)'] });
+  const deploy = {
+    ...event,
+    suggestedRules: ['Bash(node deploy.js)'],
+    input: { command: 'node deploy.js' },
+  };
+  await expect(
+    harness['askPermission'](taskId, 'worker', 'claude-code', deploy, '/repo'),
+  ).resolves.toEqual({ behavior: 'allow' });
+});
