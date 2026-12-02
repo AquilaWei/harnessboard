@@ -433,6 +433,22 @@ it('records a chat reply to an ordinary PM question as one user message', async 
   ]);
 });
 
+it('shows a chat reply to the PM once in its next turn', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
+    turn('pm-thread', tool('ask_user', { message: 'Which greeting?' })),
+    spec(),
+  ]);
+  const task = await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  harness.chat(task.id, 'Say hello.');
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(runs[1].received[0].split('Say hello.')).toHaveLength(2);
+});
+
 it('routes ordinary follow-up questions to the PM without approving a specification', async () => {
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
     turn('pm-thread', tool('ask_user', { message: 'Which greeting?' })),

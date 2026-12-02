@@ -1480,7 +1480,8 @@ export class Harness {
       // message twice in the chat.
       if (pmQuestion(this.store, id)?.kind === 'spec') return this.planFeedback(id, text);
       this.store.appendEvent(id, null, 'pm_user', { text });
-      this.store.appendEvent(id, null, 'pm_answered', { text });
+      // Only marks the question answered; the PM reads the text from `pm_user`.
+      this.store.appendEvent(id, null, 'pm_answered', { chat: true });
       const pm = this.pms.get(id);
       if (pm) {
         pm.notify();
