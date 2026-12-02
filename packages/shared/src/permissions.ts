@@ -29,6 +29,7 @@ export const PERMISSION_PRESETS: readonly PermissionPreset[] = [
     id: 'python',
     rules: ['Bash(python *)', 'Bash(python3 *)', 'Bash(pip *)', 'Bash(pytest *)', 'Bash(uv *)'],
   },
+  { id: 'rust', rules: ['Bash(cargo *)', 'Bash(rustc *)'] },
   { id: 'gradle', rules: ['Bash(./gradlew *)', 'Bash(gradle *)'] },
   // Containers can mount any folder on the machine, so this is nearly unrestricted.
   { id: 'docker', rules: ['Bash(docker *)'], broad: true },

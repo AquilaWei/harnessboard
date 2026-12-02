@@ -343,7 +343,7 @@ been tried against the real CLI yet. How to add another CLI is in [architecture.
 rules such as `Bash(npm *)`:
 
 - **Presets** cover common needs: `git` (the default, so the agent can commit), `node`,
-  `python`, `gradle`, `docker`, `web` (`WebFetch`, `WebSearch`) and `files`. `docker` is
+  `python`, `rust` (`cargo`, `rustc`), `gradle`, `docker`, `web` (`WebFetch`, `WebSearch`) and `files`. `docker` is
   nearly unrestricted, because a container can mount any folder. A task created on the
   board gets `git`; pick others with `--preset` in the terminal.
 - Add single rules with `--allow`. Entries that are not tool rules, such as a sentence, are

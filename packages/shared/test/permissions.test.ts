@@ -39,7 +39,11 @@ describe('presetRules', () => {
   });
 
   it('rejects an unknown preset and names the valid ones', () => {
-    expect(() => presetRules(['rust'])).toThrow(/unknown permission preset "rust".*git, node/);
+    expect(() => presetRules(['cobol'])).toThrow(/unknown permission preset "cobol".*git, node/);
+  });
+
+  it('offers cargo and rustc for Rust projects', () => {
+    expect(presetRules(['rust'])).toEqual(['Bash(cargo *)', 'Bash(rustc *)']);
   });
 });
 

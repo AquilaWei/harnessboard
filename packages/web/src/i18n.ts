@@ -256,6 +256,7 @@ export const en = {
     git: { label: 'Git: stage and commit', warn: '' },
     node: { label: 'Node.js: npm, npx, pnpm, node', warn: '' },
     python: { label: 'Python: python, pip, pytest, uv', warn: '' },
+    rust: { label: 'Rust: cargo, rustc', warn: '' },
     gradle: { label: 'Gradle / Android', warn: '' },
     docker: {
       label: 'Docker',
@@ -1054,6 +1055,7 @@ export const zhTW: typeof en = {
     git: { label: 'Git：暫存與 commit', warn: '' },
     node: { label: 'Node.js：npm、npx、pnpm、node', warn: '' },
     python: { label: 'Python：python、pip、pytest、uv', warn: '' },
+    rust: { label: 'Rust：cargo、rustc', warn: '' },
     gradle: { label: 'Gradle／Android', warn: '' },
     docker: { label: 'Docker', warn: '容器可以掛載這台電腦上的任何資料夾，幾乎等於全開。' },
     web: { label: '網路：讀取網頁與搜尋', warn: '' },
