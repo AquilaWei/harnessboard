@@ -35,39 +35,41 @@ afterEach(async () => {
 
 it('keeps a worker waiting after storage failure and permits a safe retry', async () => {
   const reply = vi.fn();
-  void harness['askPermission'](taskId, 'worker', 'claude-code', event, '/repo').then(reply);
+  void harness['desk'].ask(taskId, 'worker', 'claude-code', event, '/repo').then(reply);
   const requestId = harness.permissionRequests(taskId)[0]!.requestId;
   const save = vi.spyOn(harness.store, 'updateTask').mockImplementationOnce(() => {
     throw new Error('disk full');
   });
-  expect(() => harness['answerBySecurity'](taskId, requestId, 'allow', 'Run tests')).toThrow(
+  expect(() => harness['desk'].answerBySecurity(taskId, requestId, 'allow', 'Run tests')).toThrow(
     'disk full',
   );
   await Promise.resolve();
   expect(reply).not.toHaveBeenCalled();
   expect(harness.permissionRequests(taskId)).toHaveLength(1);
   save.mockRestore();
-  harness['answerBySecurity'](taskId, requestId, 'allow', 'Run tests');
+  harness['desk'].answerBySecurity(taskId, requestId, 'allow', 'Run tests');
   await Promise.resolve();
   expect(reply).toHaveBeenCalledWith({ behavior: 'allow' });
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toHaveLength(1);
 });
 
 it('rechecks queued requests and prevents duplicate approval records', async () => {
-  const first = harness['askPermission'](taskId, 'worker-a', 'claude-code', event, '/repo');
-  const second = harness['askPermission'](taskId, 'worker-b', 'claude-code', event, '/repo');
+  const first = harness['desk'].ask(taskId, 'worker-a', 'claude-code', event, '/repo');
+  const second = harness['desk'].ask(taskId, 'worker-b', 'claude-code', event, '/repo');
   expect(harness.permissionRequests(taskId)).toHaveLength(2);
   const requestId = harness.permissionRequests(taskId)[0]!.requestId;
-  harness['answerBySecurity'](taskId, requestId, 'allow', 'Run tests');
+  harness['desk'].answerBySecurity(taskId, requestId, 'allow', 'Run tests');
   await expect(first).resolves.toEqual({ behavior: 'allow' });
   await expect(second).resolves.toEqual({ behavior: 'allow' });
-  expect(() => harness['answerBySecurity'](taskId, requestId, 'allow', 'Retry')).toThrow('expired');
+  expect(() => harness['desk'].answerBySecurity(taskId, requestId, 'allow', 'Retry')).toThrow(
+    'expired',
+  );
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toHaveLength(1);
 });
 
 it('revokes a saved rule without deleting the decision evidence', async () => {
-  const pending = harness['askPermission'](taskId, 'worker', 'claude-code', event, '/repo');
-  harness['answerBySecurity'](
+  const pending = harness['desk'].ask(taskId, 'worker', 'claude-code', event, '/repo');
+  harness['desk'].answerBySecurity(
     taskId,
     harness.permissionRequests(taskId)[0]!.requestId,
     'allow',
@@ -83,17 +85,19 @@ it('revokes a saved rule without deleting the decision evidence', async () => {
 });
 
 it('does not create rules for denials or expired requests', async () => {
-  const pending = harness['askPermission'](taskId, 'worker', 'claude-code', event, '/repo');
+  const pending = harness['desk'].ask(taskId, 'worker', 'claude-code', event, '/repo');
   const requestId = harness.permissionRequests(taskId)[0]!.requestId;
-  harness['answerBySecurity'](taskId, requestId, 'deny', 'Outside scope');
+  harness['desk'].answerBySecurity(taskId, requestId, 'deny', 'Outside scope');
   await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'Outside scope' });
-  expect(() => harness['answerBySecurity'](taskId, requestId, 'allow', 'Late')).toThrow('expired');
+  expect(() => harness['desk'].answerBySecurity(taskId, requestId, 'allow', 'Late')).toThrow(
+    'expired',
+  );
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toBeUndefined();
 });
 
 it('reuses a persisted task rule after the harness restarts', async () => {
-  const pending = harness['askPermission'](taskId, 'worker', 'claude-code', event, '/repo');
-  harness['answerBySecurity'](
+  const pending = harness['desk'].ask(taskId, 'worker', 'claude-code', event, '/repo');
+  harness['desk'].answerBySecurity(
     taskId,
     harness.permissionRequests(taskId)[0]!.requestId,
     'allow',
@@ -104,7 +108,7 @@ it('reuses a persisted task rule after the harness restarts', async () => {
   harness.store.close();
   harness = Harness.open({ ...defaultConfig({}), dataDir });
   await expect(
-    harness['askPermission'](taskId, 'new-worker', 'claude-code', event, '/repo'),
+    harness['desk'].ask(taskId, 'new-worker', 'claude-code', event, '/repo'),
   ).resolves.toEqual({ behavior: 'allow' });
   expect(harness.permissionRequests(taskId)).toEqual([]);
 });
@@ -112,14 +116,14 @@ it('reuses a persisted task rule after the harness restarts', async () => {
 it('allows a routine build in a PM worker worktree without asking', async () => {
   const worker = path.join(dataDir, 'workers', String(taskId), 'work-1');
   await expect(
-    harness['askPermission'](taskId, 'worker', 'claude-code', event, worker),
+    harness['desk'].ask(taskId, 'worker', 'claude-code', event, worker),
   ).resolves.toEqual({ behavior: 'allow' });
   expect(harness.permissionRequests(taskId)).toEqual([]);
 });
 
 it('records a routine allowance as automatic with its kind', async () => {
   const worker = path.join(dataDir, 'workers', String(taskId), 'work-1');
-  await harness['askPermission'](taskId, 'worker', 'claude-code', event, worker);
+  await harness['desk'].ask(taskId, 'worker', 'claude-code', event, worker);
   expect(harness.store.eventsOfKind(taskId, 'permission_decision')[0]?.data).toMatchObject({
     behavior: 'allow',
     auto: true,
@@ -128,7 +132,7 @@ it('records a routine allowance as automatic with its kind', async () => {
 });
 
 it('still asks about a routine build outside the task directories', () => {
-  void harness['askPermission'](taskId, 'worker', 'claude-code', event, '/elsewhere');
+  void harness['desk'].ask(taskId, 'worker', 'claude-code', event, '/elsewhere');
   expect(harness.permissionRequests(taskId)).toHaveLength(1);
 });
 
@@ -140,14 +144,14 @@ it("lets a global rule in Claude's colon spelling cover a longer command", async
     input: { command: 'node deploy.js' },
   };
   await expect(
-    harness['askPermission'](taskId, 'worker', 'claude-code', deploy, '/repo'),
+    harness['desk'].ask(taskId, 'worker', 'claude-code', deploy, '/repo'),
   ).resolves.toEqual({ behavior: 'allow' });
 });
 
 it('denies a command on the safety floor and tells the agent why', async () => {
   const wipe = { ...event, input: { command: 'rm -rf /' } };
   await expect(
-    harness['askPermission'](taskId, 'worker', 'claude-code', wipe, '/repo'),
+    harness['desk'].ask(taskId, 'worker', 'claude-code', wipe, '/repo'),
   ).resolves.toEqual({
     behavior: 'deny',
     message:
@@ -157,7 +161,7 @@ it('denies a command on the safety floor and tells the agent why', async () => {
 
 it('records a floor denial as decided by Security', async () => {
   const wipe = { ...event, input: { command: 'rm -rf /' } };
-  await harness['askPermission'](taskId, 'worker', 'claude-code', wipe, '/repo');
+  await harness['desk'].ask(taskId, 'worker', 'claude-code', wipe, '/repo');
   expect(harness.store.eventsOfKind(taskId, 'permission_decision')[0]?.data).toMatchObject({
     actor: 'security',
     behavior: 'deny',
@@ -176,7 +180,7 @@ it('allows a command the Security list allows without asking its model', async (
   const worker = path.join(dataDir, 'workers', String(taskId), 'work-1');
   const deploy = { ...event, input: { command: 'node deploy.js --dry-run' } };
   await expect(
-    harness['askPermission'](taskId, 'worker', 'claude-code', deploy, worker),
+    harness['desk'].ask(taskId, 'worker', 'claude-code', deploy, worker),
   ).resolves.toEqual({ behavior: 'allow' });
 });
 
@@ -184,7 +188,7 @@ it('hands a request to the user when Security is turned off', async () => {
   vi.mocked(harness.security.review).mockRestore();
   harness.updateSettings({ security: { agentId: null, model: null, effort: null } });
   const deploy = { ...event, input: { command: 'node deploy.js' } };
-  void harness['askPermission'](taskId, 'worker', 'claude-code', deploy, '/repo');
+  void harness['desk'].ask(taskId, 'worker', 'claude-code', deploy, '/repo');
   await vi.waitFor(() =>
     expect(harness.permissionRequests(taskId)[0]?.forwardNote).toBe(
       'Security is not available: Security is turned off in the settings.',

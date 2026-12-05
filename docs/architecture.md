@@ -84,7 +84,8 @@ acceptance.
   retired roles, such as the PM's `secretary`.
 - **Security:** one agent for the whole harness, outside every task. It decides the
   permission requests the fixed rules leave open (`core/src/security.ts`, see
-  [Security](security.md)).
+  [Security](security.md)). The requests themselves wait in `core/src/permission-desk.ts`,
+  which applies the fixed rules and passes on what is left to Security, then to the user.
 
 ## Adding an agent CLI
 
