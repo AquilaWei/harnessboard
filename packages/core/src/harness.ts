@@ -1881,6 +1881,7 @@ export class Harness {
             : null,
         resume: plan.resume !== null,
         prompt: plan.prompt,
+        ...(plan.systemPrompt ? { systemPrompt: plan.systemPrompt } : {}),
         model: plan.model ?? this.config.agents[plan.agentId]!.model,
         effort: plan.effort ?? this.config.agents[plan.agentId]!.effort ?? null,
         ...(plan.mcpServers ? { mcpServers: plan.mcpServers } : {}),

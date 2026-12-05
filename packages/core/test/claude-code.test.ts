@@ -286,6 +286,26 @@ describe('ClaudeCodeAdapter.buildArgs', () => {
     ]);
   });
 
+  it('appends a system prompt', () => {
+    const args = adapter.buildArgs({ ...spec, systemPrompt: 'Be the PM.' });
+    expect(
+      args.slice(
+        args.indexOf('--append-system-prompt'),
+        args.indexOf('--append-system-prompt') + 2,
+      ),
+    ).toEqual(['--append-system-prompt', 'Be the PM.']);
+  });
+
+  it('loads no built-in tools for a tools-only session', () => {
+    const args = adapter.buildArgs({
+      ...spec,
+      access: 'readOnly',
+      toolsOnly: true,
+      allowedTools: [],
+    });
+    expect(args).not.toContain('WebSearch,WebFetch,Read,Grep,Glob,Bash');
+  });
+
   it('passes the effort with --effort', () => {
     const args = adapter.buildArgs({ ...spec, effort: 'high' });
     expect(args.slice(args.indexOf('--effort'), args.indexOf('--effort') + 2)).toEqual([
@@ -313,6 +333,8 @@ describe('ClaudeCodeAdapter.buildArgs', () => {
       '--verbose',
       '--session-id',
       'id-1',
+      '--tools',
+      'WebSearch,WebFetch,Read,Grep,Glob,Bash',
       '--allowedTools',
       'WebSearch',
       'WebFetch',

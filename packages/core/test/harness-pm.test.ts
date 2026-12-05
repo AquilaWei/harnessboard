@@ -178,6 +178,20 @@ it('resumes the PM for feedback without resending unchanged task rules', async (
   expect(runs[1].received[0]).not.toContain('sole user-facing coordinator');
 });
 
+it('gives every PM run its standing brief as a system prompt', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec(), spec()]);
+  const task = await harness.createTask({ prompt: 'Add greeting', repo });
+  await harness.waitForIdle();
+  harness.planFeedback(task.id, 'Use a short greeting.');
+  await harness.waitForIdle();
+  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const brief = (args: string[]) => args[args.indexOf('--append-system-prompt') + 1];
+  expect(brief(runs[1].args)).toContain('sole user-facing coordinator');
+});
+
 it('continues in a new PM conversation when the resumed one runs out of context', async () => {
   const overflow = [
     [
@@ -200,7 +214,6 @@ it('continues in a new PM conversation when the resumed one runs out of context'
     .map((line) => JSON.parse(line));
   expect(runs).toHaveLength(3);
   expect(runs[2].args).not.toContain('--resume');
-  expect(runs[2].received[0]).toContain('sole user-facing coordinator');
   expect(runs[2].received[0]).toContain('Use a short greeting.');
   expect(harness.store.getTask(task.id)!.status).toBe('awaiting_approval');
 });
@@ -240,7 +253,6 @@ it('starts the new PM conversation from the handoff brief', async () => {
     .split('\n')
     .map((line) => JSON.parse(line));
   expect(runs[2].args).not.toContain('--resume');
-  expect(runs[2].received[0]).toContain('sole user-facing coordinator');
   expect(runs[2].received[0]).toContain('Greeting job still open: next, verify it.');
 });
 

@@ -17,6 +17,11 @@ export interface SessionSpec {
   reviewSourceDir?: string;
   /** The session uses only its MCP tools, without the CLI's built-in tools. */
   toolsOnly?: boolean;
+  /**
+   * Standing instructions appended to the CLI's system prompt on every run, so compaction
+   * never drops them and they need not be resent. Only Claude Code takes one.
+   */
+  systemPrompt?: string;
   managedWorker?: boolean;
   mcpServers?: Record<string, SessionMcpServer>;
   cwd: string;

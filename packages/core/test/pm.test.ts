@@ -576,7 +576,6 @@ it('sends historical failure state even when there are no new child events', asy
   store.endSession('saved-pm', 'completed');
   host.run = async (_task, plan) => {
     expect(plan.prompt).toContain('Old worker crashed');
-    expect(plan.prompt).toContain('Choose the number of managed workers');
     expect(plan.prompt).toContain('"status":"failed"');
     expect(plan.prompt).toContain('User has approved the current specification');
     expect(plan.resume?.id).toBe('saved-pm');
@@ -1132,7 +1131,30 @@ it('exposes live provider quota and blocking state to PM dispatch decisions', as
   expect(refreshed).toEqual([expect.objectContaining({ quota: null })]);
 });
 
-it('refreshes cost-first guidance and capacity on each PM turn', async () => {
+it('gives a Claude Code PM its standing guidance as a system prompt', async () => {
+  let system: string | undefined;
+  host.run = async (_task, plan) => {
+    system = plan.systemPrompt;
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(system).toContain('Optimize total delivery tokens');
+});
+
+it('leaves the standing guidance out of a Claude Code PM message', async () => {
+  let prompt = '';
+  host.run = async (_task, plan) => {
+    prompt = plan.prompt;
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(prompt).not.toContain('Optimize total delivery tokens');
+});
+
+it('sends the standing guidance in the first message of a PM without a system prompt', async () => {
+  host.config.agents.claude = { provider: 'codex', command: 'codex', model: null };
   let prompt = '';
   host.run = async (_task, plan) => {
     prompt = plan.prompt;
@@ -1141,9 +1163,28 @@ it('refreshes cost-first guidance and capacity on each PM turn', async () => {
   };
   await engine.run();
   expect(prompt).toContain('Optimize total delivery tokens');
-  expect(prompt).toContain('Unknown usage and quota are unknown');
-  expect(prompt).toContain('Continue the same primary worker');
+});
+
+it('refreshes capacity on each PM turn', async () => {
+  let prompt = '';
+  host.run = async (_task, plan) => {
+    prompt = plan.prompt;
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
   expect(prompt).toContain('"dispatchedWork":0');
+});
+
+it('leaves out an empty user message section', async () => {
+  let prompt = '';
+  host.run = async (_task, plan) => {
+    prompt = plan.prompt;
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(prompt).not.toContain('User decisions/messages');
 });
 
 it('counts dispatched jobs across profiles sharing a provider', async () => {

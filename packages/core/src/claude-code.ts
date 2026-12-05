@@ -21,6 +21,9 @@ export const READ_ONLY_TOOLS = [
   'Bash(git status)',
 ];
 
+/** The built-in tools {@link READ_ONLY_TOOLS} names, as `--tools` takes them. */
+const READ_ONLY_BUILTINS = 'WebSearch,WebFetch,Read,Grep,Glob,Bash';
+
 /**
  * Drives `claude -p` in stream-json mode. Field names follow docs/stream-json-notes.md;
  * re-check them there when Claude Code changes its output.
@@ -70,9 +73,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         '--system-prompt',
         'Use only the provided MCP tools. Follow the rules in the first message.',
       );
+    if (spec.systemPrompt && !spec.toolsOnly)
+      args.push('--append-system-prompt', spec.systemPrompt);
     if (spec.model) args.push('--model', spec.model);
     if (spec.effort) args.push('--effort', spec.effort);
     if (spec.access === 'readOnly') {
+      // Only load the built-in tools it may use: every other definition costs context.
+      if (!spec.toolsOnly) args.push('--tools', READ_ONLY_BUILTINS);
       // Default permission mode: in print mode every tool not listed here is refused.
       args.push('--allowedTools', ...(spec.toolsOnly ? [] : READ_ONLY_TOOLS), ...spec.allowedTools);
     } else {

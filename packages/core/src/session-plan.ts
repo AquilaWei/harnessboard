@@ -19,6 +19,8 @@ export interface SessionPlan {
   readableDirs?: string[];
   mcpServers?: Record<string, SessionMcpServer>;
   toolsOnly?: boolean;
+  /** Standing instructions for CLIs that take a system prompt; see `SessionSpec`. */
+  systemPrompt?: string;
   /** Skip the compaction after this turn (a handoff turn retires the conversation anyway). */
   noCompact?: boolean;
   /** Every transport event of this session, for the watchdog. Not persisted. */
