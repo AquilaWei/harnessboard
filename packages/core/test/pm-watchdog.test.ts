@@ -96,7 +96,6 @@ beforeEach(() => {
     },
     blocked: () => false,
     permissions: () => [],
-    answer: vi.fn(),
     notice: vi.fn(),
   };
   engine = new PmWorkflow(host, task, controller.signal);

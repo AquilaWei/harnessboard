@@ -66,7 +66,8 @@ export interface PmWork {
   sessionIds?: string[];
   provider?: string;
   reportedModel?: string | null;
-  reviewStage?: 'pm';
+  /** Who the work waits on: Security or the user for a permission, the PM for a question. */
+  reviewStage?: 'security' | 'user' | 'pm';
   activity?: string | null;
   /** The caller's estimate of the run time in minutes; the watchdog deadline derives from it. */
   expectedMinutes?: number;

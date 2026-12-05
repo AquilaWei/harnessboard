@@ -1,8 +1,9 @@
 # PM-led tasks
 
 Every task uses one PM conversation as the user-facing entry point. The PM agrees the
-scope and acceptance criteria with you, then delegates implementation and verification,
-judges permission requests, and reviews the architecture and functionality. Delegation
+scope and acceptance criteria with you, then delegates implementation and verification
+and reviews the architecture and functionality. Workers' permission requests go to the
+global [Security agent](security.md), not to the PM. Delegation
 summaries and PM acceptance carry the results forward; inspect individual worker results
 in the Agent team tab.
 
@@ -17,7 +18,9 @@ flowchart LR
     R -->|report| V[User review]
     V -->|confirmed| F[Done]
     V -->|changes requested| P
-    W -->|permission or execution question| P
+    W -->|execution question| P
+    W -->|permission| S[Security]
+    S -->|unsure| U
 ```
 
 ## Create and configure
@@ -132,7 +135,7 @@ tool reports delegation support. Native CLI subagents remain disabled.
 
 Each delegated job records its parent. PM can inspect the whole tree; workers can manage
 only their descendants, within their original scope and permitted profile/model pool.
-Read-only workers cannot delegate write access or make PM permission/specification decisions.
+Read-only workers cannot delegate write access or make PM specification decisions.
 Workers use `ask_pm` for missing information or authorization; the PM answers with
 `continue_work` or asks the user through the existing Chat flow.
 
@@ -188,10 +191,9 @@ A command stops being routine when any of these is true:
 - It uses shell syntax the harness cannot check, such as variables, command substitution or
   here-documents.
 
-Other worker permission requests go to the PM,
-which can approve and persist the exact task operation, deny it with a reason, or use `forward_permission` when the
-impact or authorization is unclear. It cannot add permanent global rules through its
-permission tool. User decisions and PM decisions are separately attributed in history.
+Other worker permission requests go to [Security](security.md), which allows them, denies
+them with a reason the worker reads, or hands them to you. User and Security decisions are
+separately attributed in history.
 Platform and operating-system restrictions still apply; the harness never silently
 enables unrestricted mode.
 
@@ -286,17 +288,15 @@ PM tasks also accept existing folders without Git or commits. These tasks run in
 
 ## 使用者溝通與授權
 
-執行訊息固定由 Worker → PM → 使用者傳遞。PM 的 `ask_user` 與 `forward_permission`
-會建立使用者待辦；worker 用 `ask_pm` 問 PM。PM 等待回答期間仍以事件喚醒處理其他已核准工作，
-不輪詢；新增問題會被拒絕，原問題保持不變，PM 必須保留其餘決策直到原問題回答。
+執行訊息固定由 Worker → PM → 使用者傳遞。PM 的 `ask_user` 會建立使用者待辦；worker 用
+`ask_pm` 問 PM。PM 等待回答期間仍以事件喚醒處理其他已核准工作，不輪詢；新增問題會被拒絕，
+原問題保持不變，PM 必須保留其餘決策直到原問題回答。
 
-PM 任務未轉交的底層 CLI 請求只供內部審查。PM 不確定權限決策時應使用
-`forward_permission`，附上原因、影響與建議，不用 `ask_user`。轉交後使用者可在
-任務面板直接允許一次、允許並新增任務或全域規則，或拒絕並附訊息；決策記為使用者，
-PM 不能再代答。轉交不占用一般問題的未回答名額；停止或重啟會使請求失效。
-一般文字回答仍只作 PM 背景資訊，不自動批准任何 CLI 請求。
-團隊面板分別呈現等待 PM 決策及 PM 等待使用者回答，其他工作可同時執行。
-重啟不恢復舊 CLI 授權，舊 worker 標記中斷，由 PM 明確續派；歷史事件不改寫。
+權限請求不經過 PM，而是交給全域的 [Security](security.md)：明確危險的直接拒絕並把原因回給
+worker，沒把握的才交給使用者。使用者可在任務面板允許一次、允許並新增任務或全域規則，或拒絕並附
+訊息；決策記為使用者。停止或重啟會使請求失效。一般文字回答只作 PM 背景資訊，不自動批准任何
+CLI 請求。團隊面板分別呈現等待 Security、等待使用者授權、等待 PM 決策。重啟不恢復舊 CLI 授權，
+舊 worker 標記中斷，由 PM 明確續派；歷史事件不改寫。
 
 ## Provider usage balance
 
@@ -316,25 +316,20 @@ replacement. Only the task's permitted worker pool is eligible.
 
 ## Exact task approvals
 
-Permission routing is task rules → PM. A PM allowance first
-persists the full tool arguments, actual working directory, reviewer, reason and source
-request/session in the task. Later identical operations in that task reuse the approval,
-including across workers and restarts; queued requests are checked again after approval.
-Arguments, targets, edit contents and additional privileges must match exactly. Historical
-allow-once decisions are not converted into reusable rules. Denials and expired requests
-never create allow rules, and storage failure leaves the worker waiting.
+When Security allows a request, the task keeps the full tool arguments, actual working
+directory, reason and source request/session as an exact approval. Later identical
+operations in that task reuse it, including across workers and restarts; queued requests
+are checked again after an approval. Arguments, targets, edit contents and additional
+privileges must match exactly. Denials and expired requests never create allow rules, and
+storage failure leaves the worker waiting.
 
-When authorization is uncertain, the PM uses `forward_permission` with the current
-`requestId`, `sessionId`, `ts`, and a `message` explaining reason, impact and recommendation.
-Only these forwarded requests appear in the PM task's Allow/Deny UI, including its needs-you
-indicator and browser/phone notifications. They do not consume the single unanswered
-`ask_user` slot. The PM may not answer them or automatically release
-them using a new exact approval rule. The user can allow once, add task/global tool rules,
-or deny with a message, just as in a normal task. Global rules remain unavailable to PM tools.
-The worker receives the decision, history attributes it to the user, and the PM wakes with
-its result (request ID, allow/deny and denial message) as context only. Worker/task stop or
-server restart removes the request and records an invalidation event for the PM; stale or
-mismatched request/session/time identities cannot be forwarded or approved.
+Requests Security hands to you appear in the task's Allow/Deny UI, including its needs-you
+indicator and browser/phone notifications, with Security's reason. They do not consume the
+PM's single unanswered `ask_user` slot. You can allow once, add task/global tool rules, or
+deny with a message. The worker receives the decision and history attributes it to you; the
+PM reads the result in its next turn as context only. Worker/task stop or server restart
+removes the request and records an invalidation event; stale or mismatched
+request/session/time identities cannot be approved.
 
 Details → tool rules shows these records and lets you revoke them. Incomplete previews,
 Codex directory/file grants without full edit evidence, and adb operations require fresh

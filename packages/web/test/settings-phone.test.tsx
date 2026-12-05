@@ -9,6 +9,16 @@ import { SettingsDialog } from '../src/components/SettingsDialog';
 import '../src/i18n';
 
 const api = vi.hoisted(() => ({
+  security: vi.fn(() =>
+    Promise.resolve({
+      settings: { agentId: 'claude', model: null, effort: null },
+      floor: [],
+      entries: [],
+      recent: [],
+      handoffs: [],
+      batches: 0,
+    }),
+  ),
   agents: vi.fn(),
   detectAgents: vi.fn(),
   pairingSetup: vi.fn(),
@@ -36,6 +46,7 @@ const settings = {
   reviewGuidelines: [],
   remoteHosts: ['pc.tailnet.ts.net'],
   androidAppFingerprints: [],
+  security: { agentId: 'claude', model: null, effort: null },
 } as unknown as Settings;
 
 let root: Root;

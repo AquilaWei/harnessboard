@@ -189,30 +189,6 @@ export const PM_TOOLS = [
     inputSchema: fields({ message: string }, ['message']),
   },
   {
-    name: 'forward_permission',
-    description:
-      'PM only: forward a live worker permission to the user for a direct Allow/Deny decision. Explain the reason, impact and recommendation. Does not consume the ask_user slot.',
-    inputSchema: fields(
-      { requestId: string, sessionId: string, ts: { type: 'number' }, message: string },
-      ['requestId', 'sessionId', 'ts', 'message'],
-    ),
-  },
-  {
-    name: 'permission',
-    description:
-      'Allow once or deny a currently pending worker permission. Never grants permanent rules.',
-    inputSchema: fields(
-      {
-        requestId: string,
-        sessionId: string,
-        ts: { type: 'number' },
-        behavior: { enum: ['allow', 'deny'] },
-        reason: string,
-      },
-      ['requestId', 'sessionId', 'ts', 'behavior', 'reason'],
-    ),
-  },
-  {
     name: 'handoff',
     description:
       'PM only, and only when Harnessboard asks for it: write the brief a new PM conversation starts from once this one cannot be compacted any further. Keep unfinished work and decisions still in force; leave out completed work and resolved history. End your turn after calling it.',
@@ -255,11 +231,43 @@ for await (const line of rl) {
 }
 `;
 
+/** An MCP tool as `tools/list` describes it. */
+export interface BridgeTool {
+  name: string;
+  description: string;
+  inputSchema: { required: string[] } & Record<string, unknown>;
+}
+
 /** Binds tools to one caller; workers see only delegation tools. Closing revokes access. */
-export async function pmTools(
+export function pmTools(
   dataDir: string,
   call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
   worker = false,
+): Promise<{ server: SessionMcpServer; close: () => Promise<void> }> {
+  const tools = PM_TOOLS.filter((tool) =>
+    worker
+      ? ![
+          'propose_spec',
+          'ask_user',
+          'accept',
+          'handoff',
+          'resolve_integration',
+          'edit_work',
+        ].includes(tool.name)
+      : tool.name !== 'ask_pm',
+  );
+  return toolBridge(dataDir, tools, call);
+}
+
+/**
+ * Serves `tools` to one agent session over a stdio MCP server that forwards to a loopback
+ * HTTP endpoint guarded by a random capability. Closing revokes access. Rejects when the
+ * bridge script can not be written to `dataDir` or the port can not be opened.
+ */
+export async function toolBridge(
+  dataDir: string,
+  tools: BridgeTool[],
+  call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
 ): Promise<{ server: SessionMcpServer; close: () => Promise<void> }> {
   const token = randomBytes(32).toString('hex');
   const file = path.join(dataDir, `pm-bridge-${randomBytes(8).toString('hex')}.mjs`);
@@ -280,20 +288,6 @@ export async function pmTools(
       }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       let result: unknown;
-      const tools = PM_TOOLS.filter((tool) =>
-        worker
-          ? ![
-              'propose_spec',
-              'ask_user',
-              'permission',
-              'forward_permission',
-              'accept',
-              'handoff',
-              'resolve_integration',
-              'edit_work',
-            ].includes(tool.name)
-          : tool.name !== 'ask_pm',
-      );
       if (body.method === 'tools/list')
         result = {
           tools,

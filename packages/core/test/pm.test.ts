@@ -80,7 +80,6 @@ beforeEach(() => {
     },
     blocked: () => false,
     permissions: () => [],
-    answer: vi.fn(),
     notice: vi.fn(),
   };
   engine = new PmWorkflow(host, task, controller.signal);
@@ -239,30 +238,6 @@ it('rejects tools after the PM turn has ended', async () => {
   await expect(engine.call('dispatch', input)).rejects.toThrow('PM turn has ended');
 });
 
-it('passes permission decisions without permanent rules or global scope', async () => {
-  await pmTurn(async () => {
-    host.permissions = () => [
-      {
-        requestId: 'r',
-        sessionId: 'worker',
-        ts: 100,
-        toolName: 'Bash',
-        summary: 'test',
-        risk: null,
-        suggestedRules: [],
-      },
-    ];
-    await engine.call('permission', {
-      sessionId: 'worker',
-      ts: 100,
-      requestId: 'r',
-      behavior: 'deny',
-      reason: 'Outside the approved scope.',
-    });
-  });
-  expect(host.answer).toHaveBeenCalledWith(task.id, 'r', 'deny', 'Outside the approved scope.');
-});
-
 it('does not dispatch a quota-blocked worker', async () => {
   await pmTurn(async () => {
     host.blocked = () => true;
@@ -390,31 +365,6 @@ it('reports PM acceptance for user review without marking the task done', async 
     functionality: 'Greeting works',
     verification: 'Tests pass',
   });
-});
-
-it('runs PM permission decisions while an orphan branch has no HEAD', async () => {
-  await git(task.worktreePath!, ['checkout', '--orphan', 'fresh-history']);
-  await pmTurn(async () => {
-    host.permissions = () => [
-      {
-        requestId: 'pending-first-commit',
-        sessionId: 'worker',
-        ts: 100,
-        toolName: 'Bash',
-        summary: 'test',
-        risk: null,
-        suggestedRules: [],
-      },
-    ];
-    await engine.call('permission', {
-      sessionId: 'worker',
-      ts: 100,
-      requestId: 'pending-first-commit',
-      behavior: 'allow',
-      reason: 'Approved new history.',
-    });
-  });
-  expect(host.answer).toHaveBeenCalled();
 });
 
 it('runs a worker from an unborn branch through its first commit', async () => {
@@ -565,7 +515,7 @@ it('lists the children once when a parent worker resumes after child completion'
   expect(resumed.split('"goal":"Child edit"')).toHaveLength(2);
 });
 
-it('does not allow a read-only worker to delegate write access or PM decisions', async () => {
+it('does not allow a read-only worker to delegate write access or ask the user', async () => {
   host.run = async (_task, plan) => {
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
@@ -574,16 +524,11 @@ it('does not allow a read-only worker to delegate write access or PM decisions',
     } else {
       expect((await workerTool(plan, 'dispatch', input)).isError).toBe(true);
       expect((await workerTool(plan, 'ask_user', { message: 'Bypass PM?' })).isError).toBe(true);
-      expect(
-        (await workerTool(plan, 'permission', { requestId: 'r', behavior: 'allow', reason: 'x' }))
-          .isError,
-      ).toBe(true);
     }
     return outcome;
   };
   await engine.run();
   expect(pmWork(store, task.id)).toHaveLength(1);
-  expect(host.answer).not.toHaveBeenCalled();
 });
 
 it('cancels a worker subtree including queued writers', async () => {
@@ -1158,32 +1103,6 @@ it('allows a continued branch to inherit integrated sibling files without claimi
   });
 });
 
-it('rejects a PM decision after a request id is reused by another worker session', async () => {
-  host.permissions = () => [
-    {
-      requestId: 'r',
-      sessionId: 'replacement',
-      ts: 200,
-      toolName: 'Bash',
-      summary: 'test',
-      risk: null,
-      suggestedRules: [],
-    },
-  ];
-  await pmTurn(async () => {
-    await expect(
-      engine.call('permission', {
-        requestId: 'r',
-        sessionId: 'original',
-        ts: 100,
-        behavior: 'allow',
-        reason: 'Old answer',
-      }),
-    ).rejects.toThrow('expired');
-  });
-  expect(host.answer).not.toHaveBeenCalled();
-});
-
 it('exposes live provider quota and blocking state to PM dispatch decisions', async () => {
   host.quota = () => ({
     status: 'allowed',
@@ -1590,89 +1509,6 @@ it('reserves only five configured execution slots across concurrent read-only di
     expect(store.listSessions(task.id).filter((s) => s.role === 'worker')).toHaveLength(5);
   });
   expect(peak).toBe(5);
-});
-
-it('forwards a live permission without consuming the unanswered question slot', async () => {
-  const forward = vi.fn();
-  Object.assign(host, { forwardPermission: forward });
-  host.permissions = () => [
-    {
-      requestId: 'r',
-      sessionId: 'worker',
-      ts: 100,
-      toolName: 'Bash',
-      summary: 'test',
-      risk: null,
-      suggestedRules: [],
-    },
-  ];
-  await pmTurn(async () => {
-    await engine.call('forward_permission', {
-      requestId: 'r',
-      sessionId: 'worker',
-      ts: 100,
-      message: 'Requires a user decision; this changes files. Recommend allowing once.',
-    });
-    await engine.call('ask_user', { message: 'Which greeting should we use?' });
-  });
-  expect(forward).toHaveBeenCalledWith(
-    task.id,
-    'r',
-    'worker',
-    100,
-    'Requires a user decision; this changes files. Recommend allowing once.',
-  );
-  expect(pmQuestion(store, task.id)?.message).toBe('Which greeting should we use?');
-});
-
-it.each([
-  { requestId: 'unknown', sessionId: 'worker', ts: 100 },
-  { requestId: 'r', sessionId: 'old-worker', ts: 100 },
-  { requestId: 'r', sessionId: 'worker', ts: 99 },
-])('rejects forwarding a stale permission identity %j', async (identity) => {
-  host.permissions = () => [
-    {
-      requestId: 'r',
-      sessionId: 'worker',
-      ts: 100,
-      toolName: 'Bash',
-      summary: 'test',
-      risk: null,
-      suggestedRules: [],
-    },
-  ];
-  await pmTurn(async () => {
-    await expect(
-      engine.call('forward_permission', { ...identity, message: 'Please decide.' }),
-    ).rejects.toThrow('expired');
-  });
-});
-
-it('rejects a PM decision on a permission forwarded to the user', async () => {
-  host.permissions = () => [
-    {
-      requestId: 'r',
-      sessionId: 'worker',
-      ts: 100,
-      toolName: 'Bash',
-      summary: 'test',
-      risk: null,
-      suggestedRules: [],
-      forwardNote: 'Please decide.',
-    },
-  ];
-  await pmTurn(async () => {
-    await expect(
-      engine.call('permission', {
-        requestId: 'r',
-        sessionId: 'worker',
-        ts: 100,
-        behavior: 'allow',
-        reason: 'Proceed',
-      }),
-    ).rejects.toThrow('awaiting the user');
-  });
-  expect(host.answer).not.toHaveBeenCalled();
 });
 
 it('uses a validated local commit draft and returns the changelog without writing it', async () => {

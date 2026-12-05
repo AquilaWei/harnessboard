@@ -15,7 +15,8 @@ flowchart LR
   C --> D[Review the diff and decide whether to merge]
 ```
 
-- **One PM** coordinates work, permissions and review; independent workers can use separate branches.
+- **One PM** coordinates work and review; independent workers can use separate branches.
+- **One Security agent** keeps the computer safe for all tasks: it denies what is clearly dangerous, allows what is fine, and asks you only when unsure. See [Security](docs/security.md).
 - **Local board** shows progress, questions, usage and results. Your review controls the merge.
 - **Agents:** Claude Code and Codex can act as PMs and workers; Docker profiles can work on tasks. See [configuration](docs/configuration.md) and [PM workflow](docs/pm-workflow.md).
 
@@ -57,7 +58,7 @@ Open the task on the board to follow the PM conversation and approve its specifi
 
 ## Learn more
 
-- [Configuration, agents and permissions](docs/configuration.md) · [PM workflow](docs/pm-workflow.md) · [Web board](docs/web-board.md)
+- [Configuration, agents and permissions](docs/configuration.md) · [PM workflow](docs/pm-workflow.md) · [Security](docs/security.md) · [Web board](docs/web-board.md)
 - [Desktop app](docs/desktop-app.md) · [Phone and Android access](docs/phone-access.md)
 - [Development and tests](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 

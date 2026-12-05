@@ -13,3 +13,4 @@ export * from './util.js';
 export * from './views.js';
 export * from './pm.js';
 export * from './cache-cleanup.js';
+export * from './security.js';

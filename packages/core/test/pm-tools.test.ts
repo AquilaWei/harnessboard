@@ -87,7 +87,7 @@ it('reports every missing dispatch field before invoking a worker', async () => 
 it.each([
   { caller: false, visible: true },
   { caller: true, visible: false },
-])('exposes forward_permission only to the PM: $caller', async ({ caller, visible }) => {
+])('exposes accept only to the PM: $caller', async ({ caller, visible }) => {
   const bridge = await pmTools(tempDir('bridge'), async () => ({}), caller);
   try {
     const response = await fetch(bridge.server.env.HB_PM_ENDPOINT!, {
@@ -96,7 +96,7 @@ it.each([
       body: JSON.stringify({ method: 'tools/list' }),
     });
     const result = (await response.json()) as { tools: { name: string }[] };
-    expect(result.tools.some((tool) => tool.name === 'forward_permission')).toBe(visible);
+    expect(result.tools.some((tool) => tool.name === 'accept')).toBe(visible);
   } finally {
     await bridge.close();
   }

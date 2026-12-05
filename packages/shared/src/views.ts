@@ -13,6 +13,7 @@ import type { TaskActivity } from './history.js';
 import type { AgentProvider } from './agents.js';
 import type { QuotaInfo } from './events.js';
 import type { PermissionRequest } from './permissions.js';
+import type { SecuritySettings } from './security.js';
 import type { SafetyPause, TokenSpikePolicy, TaskUsage } from './usage.js';
 
 /** Context usage of a task's latest session, as shown in the CLI and web UI. */
@@ -169,6 +170,8 @@ export interface Settings {
   remoteHosts: string[];
   /** SHA-256 fingerprints of the Android app builds verified through asset links. */
   androidAppFingerprints: string[];
+  /** The profile, model and effort of the global Security agent; `agentId: null` is off. */
+  security: SecuritySettings;
 }
 
 /** A phone or other remote device paired with the board. */

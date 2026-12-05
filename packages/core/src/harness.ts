@@ -78,7 +78,8 @@ import { isQuotaLimited, runSession } from './runner.js';
 import type { SessionOutcome } from './runner.js';
 import { dueForRetry, promotable, quotaBlocks, startable } from './scheduler.js';
 import { Store } from './store.js';
-import { riskOf } from './risk.js';
+import { Security, floorRisk } from './security.js';
+import type { SecurityAnswer, SecurityRun, SecurityRunResult } from './security.js';
 import { routineCommand } from './command-class.js';
 import { approvalInput, matchingApproval, reusableApproval } from './task-approval.js';
 import type { SessionPlan } from './session-plan.js';
@@ -198,6 +199,8 @@ export class Harness {
   private readonly held = new Map<number, HeldReplies>();
   private timer: NodeJS.Timeout | null = null;
   private readonly pms = new Map<number, PmWorkflow>();
+  /** Decides the permission requests the fixed rules do not settle; one for all tasks. */
+  readonly security: Security;
   private readonly settingsFile: string | null;
   private readonly adapterFactory: AdapterFactory;
   private readonly detectCommands: Record<AgentProvider, string>;
@@ -219,6 +222,15 @@ export class Harness {
     this.settingsFile = options.settingsFile ?? null;
     this.adapterFactory = options.adapterFactory ?? createAdapter;
     this.detectCommands = options.detectCommands ?? DEFAULT_COMMANDS;
+    this.security = new Security({
+      config,
+      unavailable: (agentId) => this.securityUnavailable(agentId),
+      run: (run, signal) => this.runSecurity(run, signal),
+      notice: (message, taskIds) => {
+        if (!taskIds.length) console.warn(message);
+        for (const id of taskIds) if (this.store.getTask(id)) this.notice(id, message);
+      },
+    });
     // Restore the last known quotas so a restart does not forget a nearly used-up window.
     for (const provider of AGENT_PROVIDERS) {
       const event = store.lastAgentEvent('quota', this.profilesOf(provider));
@@ -367,10 +379,10 @@ export class Harness {
   answerPermission(id: number, decision: PermissionDecision): Task {
     const task = this.requireTask(id);
     const pending = this.permissions.get(id)?.get(decision.requestId);
-    if (pending?.request.forwardNote === undefined)
-      throw new Error('PM permissions require internal review unless forwarded to the user');
     if (!pending)
       throw new Error(`task ${id} has no pending permission request ${decision.requestId}`);
+    if (pending.request.forwardNote === undefined)
+      throw new Error('This request is with Security; it reaches you only if Security asks');
     const allow = decision.behavior === 'allow';
     const rules = allow
       ? [...new Set((decision.rules ?? []).map((r) => r.trim()).filter(Boolean))]
@@ -411,6 +423,7 @@ export class Harness {
       reviewGuidelines,
       remoteHosts,
       androidAppFingerprints,
+      security: { ...this.config.security },
     };
   }
 
@@ -428,8 +441,16 @@ export class Harness {
     if (patch.tokenSpike && patch.tokenSpike.enabled !== this.config.tokenSpike.enabled) {
       for (const task of this.store.listTasks()) this.tokenWatch.clear(task.id);
     }
+    const securityChanged =
+      patch.security !== undefined &&
+      JSON.stringify(patch.security) !== JSON.stringify(this.config.security);
     Object.assign(this.config, patch);
     if (this.settingsFile) saveUserConfig(patch, this.settingsFile);
+    // The outgoing Security conversation writes its handoff in the background.
+    if (securityChanged)
+      void this.security
+        .settingsChanged()
+        .catch((error: Error) => console.warn(`Security handoff failed: ${error.message}`));
     this.tick(); // a higher concurrency limit may let queued tasks start now
     return this.settings();
   }
@@ -504,6 +525,7 @@ export class Harness {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const ids = [...this.running.keys()];
+    this.security.stop();
     for (const controller of this.running.values()) controller.abort();
     await this.waitForIdle(ids);
     await this.cleanupQueue;
@@ -1641,10 +1663,6 @@ export class Harness {
             blocked: (agentId) => this.agentBlocked(agentId, Date.now()),
             quota: (agentId) => this.quotas.get(this.config.agents[agentId]!.provider) ?? null,
             permissions: (id) => this.permissionRequests(id),
-            forwardPermission: (id, requestId, sessionId, ts, message) =>
-              this.forwardPermission(id, requestId, sessionId, ts, message),
-            answer: (id, requestId, behavior, reason) =>
-              this.answerPmPermission(id, requestId, behavior, reason),
             notice: (id, message) => this.notice(id, message),
             updated: (id) =>
               this.emit({ type: 'task', taskId: id, status: this.requireTask(id).status }),
@@ -1954,9 +1972,11 @@ export class Harness {
   }
 
   /**
-   * Allows a tool use the task's or the global rules already cover (they may have been
-   * added after the CLI started), an exact approval recorded earlier, or a routine read,
-   * build or test inside the task's folders; otherwise records it for the PM to decide.
+   * Settles a tool use an agent asks about, in this order: the safety floor denies what is
+   * clearly dangerous (see {@link floorRisk}); the task's and global rules, an exact earlier
+   * approval, or a routine read, build or test inside the task's folders allow it; the
+   * Security list allows or denies a command it knows; anything left goes to the Security
+   * agent, which allows, denies or hands the request to the user.
    */
   private askPermission(
     taskId: number,
@@ -1967,10 +1987,16 @@ export class Harness {
   ): Promise<PermissionReply> {
     const { requestId, toolName, summary, suggestedRules } = event;
     const task = this.requireTask(taskId);
-    const risk =
-      typeof event.input.approvalRisk === 'string'
-        ? event.input.approvalRisk
-        : riskOf(toolName, event.input, task.worktreePath!);
+    const requestCwd = typeof event.input.cwd === 'string' ? event.input.cwd : cwd;
+    const floor = floorRisk(
+      toolName,
+      event.input,
+      task.worktreePath ?? requestCwd,
+      this.config.dataDir,
+    );
+    // Codex flags requests that widen its sandbox; those are for Security, not the floor.
+    const flagged = typeof event.input.approvalRisk === 'string' ? event.input.approvalRisk : null;
+    const risk = floor ?? flagged;
     const request: PermissionRequest = {
       // Workers run in parallel, and each CLI numbers its own requests.
       requestId: sessionId + ':' + requestId,
@@ -1978,26 +2004,47 @@ export class Harness {
       toolName,
       summary,
       input: structuredClone(event.input),
-      cwd: typeof event.input.cwd === 'string' ? event.input.cwd : cwd,
+      cwd: requestCwd,
       // A dangerous command is answered once; it must not become a standing rule.
       suggestedRules: risk === null ? suggestedRules : [],
       risk,
       ts: Date.now(),
     };
+    const command = shellCommand(provider, toolName, event.input);
+    const review = {
+      taskId,
+      goal: task.prompt,
+      acceptance: task.acceptance,
+      roots: this.taskRoots(task),
+      cwd: requestCwd,
+      toolName,
+      summary,
+      input: request.input!,
+      command,
+      note: flagged,
+    };
+    if (floor) {
+      const reason = `Blocked by Harnessboard's safety floor: it ${floor}.`;
+      this.security.record(review, { behavior: 'deny', reason, source: 'floor' });
+      this.recordDecision(taskId, request, {
+        behavior: 'deny',
+        rules: [],
+        message: reason,
+        auto: true,
+        actor: 'security',
+      });
+      return Promise.resolve({ behavior: 'deny', message: reason });
+    }
     const exactRule = matchingApproval(request, task.permission.approvalRules ?? []);
     const allowed = [...task.permission.allowedTools, ...this.config.allowedTools];
-    const command = shellCommand(provider, toolName, event.input);
     const covered =
       provider === 'codex' && event.input.rpcMethod === 'item/commandExecution/requestApproval'
-        ? typeof event.input.approvalRisk !== 'string' &&
-          matchingCodexRules(command ?? '', allowed).length > 0
+        ? flagged === null && matchingCodexRules(command ?? '', allowed).length > 0
         : (suggestedRules.length > 0 && suggestedRules.every((rule) => allowed.includes(rule))) ||
           (command !== null && matchingCodexRules(command, allowed.map(prefixRule)).length > 0);
     // PM workers ask about every command; routine reads, builds and tests need no decision.
     const routine =
-      risk === null && command !== null
-        ? routineCommand(command, request.cwd ?? cwd, this.taskRoots(task))
-        : null;
+      risk === null && command !== null ? routineCommand(command, requestCwd, review.roots) : null;
     if (exactRule || covered || routine) {
       this.recordDecision(taskId, request, {
         behavior: 'allow',
@@ -2009,13 +2056,120 @@ export class Harness {
       });
       return Promise.resolve({ behavior: 'allow' });
     }
+    const listed = flagged === null ? this.security.listed(review) : null;
+    if (listed && listed.behavior !== 'ask_user') {
+      this.security.record(review, listed);
+      this.recordDecision(taskId, request, {
+        behavior: listed.behavior,
+        rules: [],
+        message: listed.behavior === 'deny' ? listed.reason : null,
+        auto: true,
+        actor: 'security',
+      });
+      return Promise.resolve(
+        listed.behavior === 'allow'
+          ? { behavior: 'allow' }
+          : { behavior: 'deny', message: listed.reason },
+      );
+    }
     return new Promise((resolve) => {
       let waiting = this.permissions.get(taskId);
       if (!waiting) this.permissions.set(taskId, (waiting = new Map()));
       waiting.set(request.requestId, { request, provider, resolve });
       this.store.appendEvent(taskId, sessionId, 'permission_request', request);
-      this.pms.get(taskId)?.notify('decision');
+      this.emit({ type: 'task', taskId, status: this.requireTask(taskId).status });
+      void this.security
+        .review(review)
+        .then((answer) => this.applySecurity(taskId, request, review, answer));
     });
+  }
+
+  /**
+   * Applies Security's answer to a request that is still pending; one the agent no longer
+   * waits on (its session ended, the task stopped) is left alone.
+   */
+  private applySecurity(
+    taskId: number,
+    request: PermissionRequest,
+    review: Parameters<Security['record']>[0],
+    answer: SecurityAnswer,
+  ): void {
+    const pending = this.permissions.get(taskId)?.get(request.requestId);
+    if (pending?.request.ts !== request.ts || pending.request.forwardNote !== undefined) return;
+    this.security.record(review, answer);
+    try {
+      if (answer.behavior === 'ask_user') {
+        const source = answer.source === 'unavailable' ? '' : 'Security is unsure: ';
+        this.forwardPermission(
+          taskId,
+          request.requestId,
+          request.sessionId,
+          request.ts,
+          source + answer.reason,
+        );
+      } else this.answerBySecurity(taskId, request.requestId, answer.behavior, answer.reason);
+    } catch (error) {
+      // The task may have been deleted meanwhile; nothing waits on the answer then.
+      if (this.store.getTask(taskId))
+        this.notice(taskId, `Permission answer failed: ${(error as Error).message}`);
+    }
+  }
+
+  /** Why Security can not run on `agentId` right now, or `null` when it can. */
+  private securityUnavailable(agentId: string): string | null {
+    const profile = this.config.agents[agentId];
+    if (!profile) return `the agent profile "${agentId}" is not configured`;
+    if (profile.sandbox === 'docker') return `the agent profile "${agentId}" runs in a sandbox`;
+    if (this.quotaBlocked(profile.provider, Date.now()))
+      return `${profile.provider} is waiting for quota`;
+    return null;
+  }
+
+  /** One Security turn: a read-only session with only Security's tools, in its own folder. */
+  private async runSecurity(run: SecurityRun, signal: AbortSignal): Promise<SecurityRunResult> {
+    const adapter = this.adapterFor(run.agentId);
+    const profile = this.config.agents[run.agentId]!;
+    let agentSessionId = run.resume;
+    let contextTokens = 0;
+    const outcome = await runSession({
+      adapter,
+      spec: {
+        cwd: run.cwd,
+        sessionId:
+          run.resume ?? (adapter.capabilities.sessionIds === 'harness' ? randomUUID() : null),
+        resume: run.resume !== null,
+        prompt: run.prompt,
+        model: run.model ?? profile.model,
+        effort: run.effort ?? profile.effort ?? null,
+        mcpServers: run.mcpServers,
+        access: 'readOnly',
+        toolsOnly: true,
+        managedWorker: true,
+        allowedTools: ['mcp__harnessboard__*'],
+        askPermission: false,
+      },
+      thresholds: resolveThresholds({}),
+      wrapUp: false,
+      contextWindow: this.contextWindow(run.agentId),
+      signal,
+      onEvent: (event) => {
+        if (event.kind === 'init' && event.sessionId) agentSessionId = event.sessionId;
+        if (event.kind === 'context') contextTokens = event.tokens;
+        if (event.kind === 'quota') {
+          this.quotas.set(profile.provider, event.quota);
+          this.pauseOverQuota(profile.provider, Date.now());
+        }
+      },
+      onNotice: () => {},
+      onStderr: () => {},
+    });
+    return {
+      completed: outcome.reason === 'completed',
+      detail: outcome.detail ?? (outcome.reason === 'completed' ? null : outcome.reason),
+      agentSessionId,
+      contextTokens,
+      contextWindow: outcome.contextWindow ?? this.contextWindow(run.agentId),
+    };
   }
 
   /** Best known window for an agent profile: last reported, then configured, then fallback. */
@@ -2033,7 +2187,7 @@ export class Harness {
     return task.worktreePath ? [task.worktreePath, workers] : [workers];
   }
 
-  /** Marks a pending PM request as user-owned; exact session and time prevent stale approval. */
+  /** Hands a pending request to the user; exact session and time prevent stale approval. */
   private forwardPermission(
     id: number,
     requestId: string,
@@ -2046,7 +2200,7 @@ export class Harness {
       throw new Error('Permission request is expired or not pending');
     if (pending.request.forwardNote !== undefined)
       throw new Error('Permission request is already awaiting the user');
-    if (!message.trim()) throw new Error('A PM reason, impact and recommendation are required');
+    if (!message.trim()) throw new Error('A reason for the user is required');
     this.store.appendEvent(id, sessionId, 'pm_permission_forwarded', {
       requestId,
       sessionId,
@@ -2072,11 +2226,16 @@ export class Harness {
       ts: request.ts,
       ...outcome,
     });
-    this.pms.get(taskId)?.notify('decision');
+    // The worker gets the answer itself; the PM reads it in its next turn.
+    this.pms.get(taskId)?.notify('state');
     this.emit({ type: 'task', taskId, status: this.requireTask(taskId).status });
   }
 
-  private answerPmPermission(
+  /**
+   * Security's allow or deny. An allow is kept as an exact approval for the task, so the
+   * same operation later passes without another model call.
+   */
+  private answerBySecurity(
     id: number,
     requestId: string,
     behavior: 'allow' | 'deny',
@@ -2085,7 +2244,7 @@ export class Harness {
     const pending = this.permissions.get(id)?.get(requestId);
     if (!pending) throw new Error('Permission request is expired or not pending');
     if (pending.request.forwardNote !== undefined)
-      throw new Error('Permission request is awaiting the user; the PM cannot answer it');
+      throw new Error('Permission request is awaiting the user; Security cannot answer it');
     if (behavior === 'allow') {
       const current = this.requireTask(id);
       const rule = {
@@ -2093,7 +2252,7 @@ export class Harness {
         toolName: pending.request.toolName,
         input: approvalInput(pending.request.input ?? {}),
         cwd: pending.request.cwd ?? '',
-        actor: 'pm' as const,
+        actor: 'security' as const,
         reason,
         sourceRequestId: requestId,
         sourceSessionId: pending.request.sessionId,
@@ -2113,7 +2272,7 @@ export class Harness {
       rules: [],
       message: reason,
       auto: false,
-      actor: 'pm',
+      actor: 'security',
     });
     if (behavior === 'allow') {
       for (const queued of this.permissions.get(id)?.values() ?? []) {

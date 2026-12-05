@@ -64,7 +64,14 @@ export function taskView(task: Task, harness: Harness): TaskView {
           }
         : {}),
       ...(permissions.some((p) => p.sessionId === work.sessionId)
-        ? { status: 'awaiting_permission' as const, reviewStage: 'pm' as const }
+        ? {
+            status: 'awaiting_permission' as const,
+            reviewStage: permissions.some(
+              (p) => p.sessionId === work.sessionId && p.forwardNote !== undefined,
+            )
+              ? ('user' as const)
+              : ('security' as const),
+          }
         : work.status === 'awaiting_pm'
           ? { reviewStage: 'pm' as const }
           : {}),

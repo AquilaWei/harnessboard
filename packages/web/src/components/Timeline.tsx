@@ -112,23 +112,27 @@ function Step({ entry }: { entry: TimelineEntry }) {
     case 'permission_decision': {
       const d = entry.decision;
       const key =
-        d.actor === 'secretary'
+        d.actor === 'security'
           ? d.behavior === 'allow'
-            ? 'permissionSecretaryAllowed'
-            : 'permissionSecretaryDenied'
-          : d.actor === 'pm'
+            ? 'permissionSecurityAllowed'
+            : 'permissionSecurityDenied'
+          : d.actor === 'secretary'
             ? d.behavior === 'allow'
-              ? 'permissionPmAllowed'
-              : 'permissionPmDenied'
-            : d.behavior === 'deny'
-              ? 'permissionDenied'
-              : d.auto
-                ? 'permissionAuto'
-                : d.rules.length > 0
-                  ? d.scope === 'global'
-                    ? 'permissionAllowedGlobal'
-                    : 'permissionAllowedRules'
-                  : 'permissionAllowed';
+              ? 'permissionSecretaryAllowed'
+              : 'permissionSecretaryDenied'
+            : d.actor === 'pm'
+              ? d.behavior === 'allow'
+                ? 'permissionPmAllowed'
+                : 'permissionPmDenied'
+              : d.behavior === 'deny'
+                ? 'permissionDenied'
+                : d.auto
+                  ? 'permissionAuto'
+                  : d.rules.length > 0
+                    ? d.scope === 'global'
+                      ? 'permissionAllowedGlobal'
+                      : 'permissionAllowedRules'
+                    : 'permissionAllowed';
       return (
         <li className={`step ${d.behavior === 'allow' ? 'step-good' : 'step-bad'}`}>
           <StepHead

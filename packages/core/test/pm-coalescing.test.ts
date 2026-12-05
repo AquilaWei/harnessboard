@@ -107,7 +107,6 @@ beforeEach(() => {
     },
     blocked: () => false,
     permissions: () => [],
-    answer: vi.fn(),
     notice: vi.fn(),
   };
   build();

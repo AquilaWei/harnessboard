@@ -8,6 +8,7 @@ import { api } from '../api';
 import { DetectedAgents } from './DetectedAgents';
 import { EffortSelect } from './ModelPicker';
 import { PhoneAccess } from './PhoneAccess';
+import { SecurityPanel } from './SecurityPanel';
 import { LANGUAGES, setLanguage } from '../i18n';
 import type { Language } from '../i18n';
 import { notificationPermission, notificationsEnabled, setNotifications } from '../notify';
@@ -44,6 +45,7 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
   );
   const [size, setSize] = useState<TaskSize>(settings.defaultContextPolicy.size ?? 'medium');
   const [guidelines, setGuidelines] = useState(settings.reviewGuidelines.join('\n'));
+  const [security, setSecurity] = useState(settings.security);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const [notify, setNotify] = useState(notificationsEnabled);
   const [permission, setPermission] = useState(notificationPermission);
@@ -70,6 +72,7 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
           },
           defaultContextPolicy: { ...settings.defaultContextPolicy, size },
           reviewGuidelines: lines(guidelines),
+          security,
         }),
       );
     } catch (err) {
@@ -173,6 +176,7 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
           <p className="hint">{t('safety.hint')}</p>
           <p className="hint">{t('safety.monitoringLimit')}</p>
         </section>
+        <SecurityPanel value={security} agents={agents} onChange={setSecurity} onError={setError} />
         <label className="field">
           <span>{t('settingsForm.reviewGuidelines')}</span>
           <textarea

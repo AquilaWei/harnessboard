@@ -305,13 +305,14 @@ rules such as `Bash(npm *)`:
   board gets `git`; pick others with `--preset` in the terminal.
 - Add single rules with `--allow`. Entries that are not tool rules, such as a sentence, are
   rejected instead of being silently ignored.
-- **Anything else is asked:** routine reads, builds and tests inside the task's worktree run
-  without asking; other tool uses the rules do not cover pause the task's agent. The PM
-  answers what it can and passes the rest to you as **Needs permission**. Allow it once,
-  allow it and add a rule to the task (the agent's suggestion, e.g. `Bash(node *)`, is filled
-  in), or deny it with a reason the agent is told. Dangerous requests (wiping the system or
-  your home directory, writing to a disk or system paths, deleting outside the worktree) say
-  why and can only be allowed once. In the terminal: `hb allow <id> [--suggested]
+- **Anything else goes to [Security](security.md):** routine reads, builds and tests inside
+  the task's worktree run without asking. Clearly dangerous requests (wiping the system or
+  your home directory, writing to a disk or system paths, deleting outside the worktree,
+  changing Harnessboard's own data) are denied with the reason. Security decides the rest
+  and passes what it is unsure about to you as **Needs permission**. Allow it once, allow it
+  and add a rule to the task (the agent's suggestion, e.g. `Bash(node *)`, is filled in), or
+  deny it with a reason the agent is told. Choose Security's profile, model and effort in
+  **Settings → Security** (`security` in the config file). In the terminal: `hb allow <id> [--suggested]
 [--rule RULE...]` and `hb deny <id> [reason]`. A waiting task keeps its slot.
 - Change a task's rules while it is not running: **Details → Allowed tools → Edit** on the
   board, or `hb tools <id> RULE...`.

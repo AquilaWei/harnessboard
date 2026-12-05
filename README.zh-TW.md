@@ -15,7 +15,8 @@ flowchart LR
   C --> D[檢查差異並決定是否合併]
 ```
 
-- **一個 PM** 協調工作、權限與審查；獨立執行者可使用各自的分支。
+- **一個 PM** 協調工作與審查；獨立執行者可使用各自的分支。
+- **一個 Security** 為所有任務守住電腦安全：明確危險的直接拒絕、沒問題的放行，沒把握才問你。詳見 [Security](docs/security.md)。
 - **本機看板** 顯示進度、問題、用量與結果，由你審查並決定是否合併。
 - **代理程式：** Claude Code 與 Codex 可擔任 PM 和 worker；Docker 設定可執行任務。詳見[設定](docs/configuration.md)與 [PM 流程](docs/pm-workflow.md)。
 
@@ -57,7 +58,7 @@ hb ls
 
 ## 延伸閱讀
 
-- [設定、代理程式與權限](docs/configuration.md) · [PM 流程](docs/pm-workflow.md) · [網頁看板](docs/web-board.md)
+- [設定、代理程式與權限](docs/configuration.md) · [PM 流程](docs/pm-workflow.md) · [Security](docs/security.md) · [網頁看板](docs/web-board.md)
 - [桌面程式](docs/desktop-app.md) · [手機與 Android](docs/phone-access.md)
 - [開發與測試](docs/development.md) · [參與貢獻](CONTRIBUTING.md) · [架構](docs/architecture.md) · [變更紀錄](CHANGELOG.md)
 

@@ -9,6 +9,7 @@ import {
   PROJECT_CONFIG_FILE,
   assertToolRules,
   isEffortId,
+  isModelId,
   resolveThresholds,
 } from '@harnessboard/shared';
 import type { LocalAiConfig } from './localai.js';
@@ -18,6 +19,7 @@ import type {
   AgentProfile,
   AgentProvider,
   ContextPolicy,
+  SecuritySettings,
   TokenSpikePolicy,
 } from '@harnessboard/shared';
 
@@ -65,6 +67,8 @@ export interface HarnessConfig {
   pmWatchdog: WatchdogSettings;
   /** PM workflow: how worker results that arrive together are grouped into one PM turn. */
   pmCoalescing: CoalescingSettings;
+  /** The global Security agent that decides permission requests the fixed rules do not. */
+  security: SecuritySettings;
 }
 
 /** Grouping of worker events while two or more managed workers run. */
@@ -87,6 +91,7 @@ export type EditableSettings = Pick<
   | 'reviewGuidelines'
   | 'remoteHosts'
   | 'androidAppFingerprints'
+  | 'security'
 >;
 export const EDITABLE_SETTINGS = [
   'tokenSpike',
@@ -98,6 +103,7 @@ export const EDITABLE_SETTINGS = [
   'reviewGuidelines',
   'remoteHosts',
   'androidAppFingerprints',
+  'security',
 ] as const;
 
 /** A SHA-256 certificate fingerprint as `keytool` prints it: 32 hex bytes joined by colons. */
@@ -149,6 +155,8 @@ export function defaultConfig(env: Env = process.env): HarnessConfig {
     },
     pmWatchdog: { ...WATCHDOG_DEFAULTS },
     pmCoalescing: { maxDelaySeconds: 20, thresholdCap: 3 },
+    // The CLI's own default model: no model is chosen for the user.
+    security: { agentId: DEFAULT_AGENT, model: null, effort: null },
   };
 }
 
@@ -188,6 +196,7 @@ export function loadConfig(
     },
     pmWatchdog: { ...defaults.pmWatchdog, ...fromFile?.pmWatchdog },
     pmCoalescing: { ...defaults.pmCoalescing, ...fromFile?.pmCoalescing },
+    security: { ...defaults.security, ...fromFile?.security },
   };
   applyEnv(fromUser, env);
   const merged: HarnessConfig = {
@@ -356,6 +365,7 @@ export function validate(config: HarnessConfig): void {
   }
   validateLocalAi(config.localAi);
   validatePmTuning(config);
+  validateSecurity(config);
   if (!config.agents[DEFAULT_AGENT]) {
     throw new Error(`config agents must include "${DEFAULT_AGENT}"`);
   }
@@ -386,6 +396,18 @@ export function validate(config: HarnessConfig): void {
       );
     }
   }
+}
+
+function validateSecurity({ security, agents }: HarnessConfig): void {
+  const { agentId, model, effort } = security ?? {};
+  if (agentId !== null && (typeof agentId !== 'string' || !agents[agentId]))
+    throw new Error('config security.agentId must name an agent profile, or be null for off');
+  if (agentId && agents[agentId]!.sandbox === 'docker')
+    throw new Error('config security.agentId must name a profile that runs without a sandbox');
+  if (model !== null && (typeof model !== 'string' || !isModelId(model)))
+    throw new Error('config security.model must be a model id or null');
+  if (effort !== null && (typeof effort !== 'string' || !isEffortId(effort)))
+    throw new Error('config security.effort must be a reasoning effort or null');
 }
 
 function validatePmTuning({ pmWatchdog: w, pmCoalescing: c }: HarnessConfig): void {

@@ -60,15 +60,15 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       args.push('--strict-mcp-config');
     }
     if (spec.mcpServers || spec.managedWorker) args.push('--disallowedTools', 'Agent', 'Task');
+    // Security: only its MCP tools, no project settings, and a conversation kept for resuming.
     if (spec.toolsOnly)
       args.push(
         '--tools',
         '',
-        '--no-session-persistence',
         '--setting-sources',
         'user',
         '--system-prompt',
-        'You are a task-scoped secretary. Follow the approved specification and batch instructions. Use only the provided MCP tools. Escalate decisions to the PM.',
+        'Use only the provided MCP tools. Follow the rules in the first message.',
       );
     if (spec.model) args.push('--model', spec.model);
     if (spec.effort) args.push('--effort', spec.effort);

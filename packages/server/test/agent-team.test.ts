@@ -148,13 +148,27 @@ it('stops a completed agents elapsed time while other agents continue working', 
   expect(taskView(task, harness).work?.[0]?.usage?.elapsedMs).toBe(2000);
 });
 
-it('keeps internal PM permissions out of user actions while showing the reviewer', () => {
+it('keeps a request Security is reviewing out of user actions', () => {
   store.appendEvent(task.id, 'worker-new', 'pm_work', work);
   harness.permissionRequests = () =>
     [{ sessionId: 'worker-new' }] as ReturnType<Harness['permissionRequests']>;
-  const view = taskView(task, harness);
-  expect(view.permissionRequests).toEqual([]);
-  expect(view.work?.[0]?.reviewStage).toBe('pm');
+  expect(taskView(task, harness).permissionRequests).toEqual([]);
+});
+
+it('shows Security as the reviewer of a request it holds', () => {
+  store.appendEvent(task.id, 'worker-new', 'pm_work', work);
+  harness.permissionRequests = () =>
+    [{ sessionId: 'worker-new' }] as ReturnType<Harness['permissionRequests']>;
+  expect(taskView(task, harness).work?.[0]?.reviewStage).toBe('security');
+});
+
+it('shows the user as the reviewer of a request Security handed on', () => {
+  store.appendEvent(task.id, 'worker-new', 'pm_work', work);
+  harness.permissionRequests = () =>
+    [{ sessionId: 'worker-new', forwardNote: 'Unsure.' }] as ReturnType<
+      Harness['permissionRequests']
+    >;
+  expect(taskView(task, harness).work?.[0]?.reviewStage).toBe('user');
 });
 
 it('shows an unanswered PM question alongside a running worker', () => {

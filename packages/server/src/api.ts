@@ -166,6 +166,8 @@ export function createApi(
   );
 
   app.get('/settings', (c) => c.json(harness.settings()));
+  // Read-only: only the Security agent changes its list.
+  app.get('/security', (c) => c.json(harness.security.view()));
   app.put('/settings', async (c) =>
     c.json(harness.updateSettings(await c.req.json<Partial<EditableSettings>>())),
   );

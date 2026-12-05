@@ -81,6 +81,22 @@ describe('localOnly', () => {
   });
 });
 
+describe('Security API', () => {
+  it('lists the built-in rules', async () => {
+    const res = await app.request('/api/security', { headers: local });
+    expect(((await res.json()) as { floor: string[] }).floor).toContain('Fork bombs');
+  });
+
+  it('has no way to change the list', async () => {
+    const res = await app.request('/api/security', {
+      method: 'PUT',
+      headers: { ...local, 'content-type': 'application/json', [CLIENT_HEADER]: '1' },
+      body: JSON.stringify({ entries: [] }),
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
 describe('settings API', () => {
   it('returns the saved token spike policy', async () => {
     const put = await app.request('/api/settings', {
@@ -368,7 +384,9 @@ describe('tasks API', () => {
       { requestId: 'r1', behavior: 'allow' },
       { [CLIENT_HEADER]: 'test' },
     );
-    expect(((await res.json()) as { error: string }).error).toMatch(/unless forwarded to the user/);
+    expect(((await res.json()) as { error: string }).error).toMatch(
+      /no pending permission request/,
+    );
   });
 
   it('deletes a task that is not running', async () => {

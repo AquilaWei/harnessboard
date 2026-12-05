@@ -82,6 +82,9 @@ acceptance.
 - **Role:** what a session is asked to do: `pm` coordinates the task and talks to the user,
   and `worker` does what the PM dispatched. Sessions of tasks from older versions may carry
   retired roles, such as the PM's `secretary`.
+- **Security:** one agent for the whole harness, outside every task. It decides the
+  permission requests the fixed rules leave open (`core/src/security.ts`, see
+  [Security](security.md)).
 
 ## Adding an agent CLI
 
