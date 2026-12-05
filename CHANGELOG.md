@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.20 - 2026-12-05
+
+- 本機測試版：新增全域的 Security，負責所有任務的權限請求。PM 不再審權限。
+  - 請求依序經過：內建底線規則 → 工具規則、先前的核准、例行讀取／建置／測試 → Security 學到的清單 → Security 模型。
+  - 內建底線規則無法移除，命中就直接拒絕，並把原因回給 agent。例如刪除系統或家目錄、寫入磁碟裝置或系統目錄、在任務資料夾外遞迴刪除、改動 Harnessboard 自己的資料（Security 清單、資料庫、設定檔）。
+  - Security 判斷安全就放行，危險就拒絕並附上原因，沒把握才交給你。放行的操作會記成任務的精確核准，同一個操作不會再問第二次。
+  - 清單只有 Security 能改；看板「設定 → Security」和 `GET /api/security` 只能檢視。
+  - 在「設定 → Security」選 Security 用的 agent 設定檔、模型和思考深度，也可以關閉（關閉後全部由你決定）。
+  - 換設定時，現任 Security 會先寫交接文件給下一任；對話用到 context 的 60% 時也會交接。
+  - Security 關閉、額度用完或執行失敗時，請求一律交給你。
+- 移除 PM 秘書。worker 的提問、交付、失敗會直接叫醒 PM。
+  - 巢狀子任務完成和進度回報不叫醒 PM，留到 PM 下一輪再一起讀；進度回報只帶每個工作最新的一則。
+  - 多個 worker 同時交付時，仍合併成一輪 PM（`pmCoalescing` 設定不變）。
+- PM 工具移除 `permission`、`forward_permission`、`appoint_secretary`。
+
 ## 0.3.19 - 2026-12-05
 
 - 本機測試版：Harnessboard 只剩 PM 模式。看板（每個任務固定角色）流程和 Loop 模式都已移除；新任務一律由 PM 和使用者談定驗收條件，再派 worker 實作。
