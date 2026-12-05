@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.19 - 2026-12-05
+
+- 本機測試版：Harnessboard 只剩 PM 模式。看板（每個任務固定角色）流程和 Loop 模式都已移除；新任務一律由 PM 和使用者談定驗收條件，再派 worker 實作。
+  - 舊版建立的非 PM 任務不會再載入或執行。看板上方會列出這些任務，按「刪除…」確認後才會刪除，刪除前會先把整個資料庫備份到資料目錄的 `backups/`。
+  - CLI 也可以處理：`hb legacy` 列出舊任務，`hb legacy --delete` 備份後刪除。
+- 移除 Gemini 支援。設定檔裡的 Gemini profile 會被略過，啟動時會提示是哪一個。
+- PM 驗證整合結果的指令逾時改讀 `verifyTimeoutMinutes` 設定（預設 10 分鐘，原本固定 5 分鐘）。
+- 移除的 CLI 指令：`hb loop`、`hb reject`、`hb models`、`hb auto`。
+- 移除的 CLI 選項：`--legacy`、`--skip-permissions`、各固定角色的選項（`--model`、`--effort`、`--fallback*`、`--spec-*`、`--designer-*`、`--tester*`、`--reviewer*`）、`--no-queue`、`hb pm --convert`、`hb chat --cancel`。
+  - PM 的模型改用 `--pm-model`、`--pm-effort` 指定，worker 用 `--worker <profile>:<model>`。
+- 設定頁移除「預設審查者」和「預設備援實作者」。
+
 ## 0.3.18 - 2026-12-02
 
 - 本機測試版：PM 任務可以另外設定 PM 自己的壓縮門檻（任務「詳細」分頁的「PM 壓縮門檻 %」，0 表示停用），隨時可以改，PM 下一輪就會生效。
