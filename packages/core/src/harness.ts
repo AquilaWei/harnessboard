@@ -1339,6 +1339,8 @@ export class Harness {
   }
 
   private scheduleCleanup(id: number): void {
+    // A finished task's live readings are no longer read by anything.
+    this.store.pruneReadings(id);
     void this.cleanupTask(id, true)
       .then((result) => {
         const errors = result.entries.filter((e) => e.status === 'failed');

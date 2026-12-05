@@ -521,3 +521,29 @@ describe('Store devices', () => {
     expect(store.legacyTasks().map((t) => t.id)).toEqual([id]);
   });
 });
+
+describe('pruneReadings', () => {
+  function storeWithReadings(): { store: Store; id: number } {
+    const store = new Store(path.join(tempDir('db'), 'harness.db'));
+    const { id } = store.createTask(newTask);
+    for (const kind of ['usage_update', 'context', 'quota', 'usage', 'text'])
+      store.appendEvent(id, null, kind, {});
+    return { store, id };
+  }
+
+  it('deletes the live readings of a task', () => {
+    const { store, id } = storeWithReadings();
+    store.pruneReadings(id);
+    expect(store.eventsOfKinds(id, ['usage_update', 'context'])).toEqual([]);
+  });
+
+  it('keeps the quota readings, usage totals and transcript of a task', () => {
+    const { store, id } = storeWithReadings();
+    store.pruneReadings(id);
+    expect(store.eventsOfKinds(id, ['quota', 'usage', 'text']).map((e) => e.kind)).toEqual([
+      'quota',
+      'usage',
+      'text',
+    ]);
+  });
+});

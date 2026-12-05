@@ -454,6 +454,21 @@ export class Store {
     return row ? toEvent(row) : undefined;
   }
 
+  /**
+   * Deletes a finished task's live readings (`usage_update`, `context`). Its usage totals live
+   * in `usage` events and its last context in `sessions`, so nothing the board shows is lost.
+   * `quota` events stay: the latest one is restored at startup. Returns how many events were deleted; after a deletion SQLite refreshes
+   * its query statistics.
+   */
+  pruneReadings(taskId: number): number {
+    const result = this.db
+      .prepare(`DELETE FROM events WHERE task_id = ? AND kind IN ('usage_update', 'context')`)
+      .run(taskId);
+    const deleted = Number(result.changes);
+    if (deleted > 0) this.db.exec('PRAGMA optimize');
+    return deleted;
+  }
+
   /** Context window most recently reported for an agent profile, if a session got that far. */
   lastKnownContextWindow(agentId: string): number | null {
     const row = this.db

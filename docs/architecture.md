@@ -225,7 +225,9 @@ A task's `workspace` says where its agents work. It is chosen when the task is c
 
 - **Where data lives:** everything durable is in the SQLite store. Tasks and sessions are
   tables. Everything else is in the `events` table: the agent's output, notices, handoff
-  notes, the PM's decisions, worker snapshots and permission requests.
+  notes, the PM's decisions, worker snapshots and permission requests. When a task is done,
+  its live readings (`usage_update`, `context`) are deleted; its usage totals and transcript
+  stay. SQLite reuses the freed space, so the file does not shrink by itself.
 - **In-memory state:** `Harness` keeps only the running sessions, the latest quota per
   provider, and each running task's current phase. After a restart, the quota is restored
   from events, and tasks that were running are queued again.
