@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { RunTokenCounter, TokenWatch, usageTokens } from '../src/token-watch.js';
+import { RunTokenCounter, TokenWatch, cumulativeGrowth, usageTokens } from '../src/token-watch.js';
 
 const policy = { enabled: true, windowSeconds: 60, maxTokens: 100_000 };
 
@@ -111,4 +111,12 @@ describe('reported token increments', () => {
     run.call('message', 60_000);
     expect(run.snapshot(60_010)).toBe(10);
   });
+});
+
+it('counts the growth of a cumulative counter', () => {
+  expect(cumulativeGrowth(150, 100)).toBe(50);
+});
+
+it('counts all of a cumulative counter that was reset', () => {
+  expect(cumulativeGrowth(30, 100)).toBe(30);
 });

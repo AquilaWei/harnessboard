@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PmWork, UsageRecord } from '@harnessboard/shared';
 import type { Store } from './store.js';
-import { usageTokens } from './token-watch.js';
+import { cumulativeGrowth, usageTokens } from './token-watch.js';
 
 /** Task-local, model-specific samples include retries and count resumed totals only once. */
 export function dispatchCost(
@@ -34,7 +34,7 @@ export function dispatchCost(
         recorded = true;
         const tokens = usageTokens(record.usage);
         const before = previous.get(event.sessionId) ?? 0;
-        total += record.cumulative === false ? tokens : tokens < before ? tokens : tokens - before;
+        total += record.cumulative === false ? tokens : cumulativeGrowth(tokens, before);
         if (record.cumulative !== false) previous.set(event.sessionId, tokens);
       }
       return recorded ? total : null;

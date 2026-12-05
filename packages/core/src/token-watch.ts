@@ -9,6 +9,14 @@ export function usageTokens(usage: RunUsage | null): number {
   );
 }
 
+/**
+ * How much a cumulative counter grew since `before`. A lower reading means the provider reset
+ * it (e.g. after compaction), so all of it is new.
+ */
+export function cumulativeGrowth(now: number, before: number): number {
+  return now < before ? now : now - before;
+}
+
 /** Reconciles per-message readings with the conversation's final cumulative report. */
 export class RunTokenCounter {
   private readonly calls = new Map<string, number>();

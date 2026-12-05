@@ -10,7 +10,7 @@ import type {
   SecurityVerdict,
   SecurityView,
 } from '@harnessboard/shared';
-import { SECURITY_FLOOR } from '@harnessboard/shared';
+import { SECURITY_FLOOR, contextPct } from '@harnessboard/shared';
 import type { RunUsage, TokenCounts } from '@harnessboard/shared';
 import type { SessionMcpServer } from './agent.js';
 import type { HarnessConfig } from './config.js';
@@ -18,6 +18,7 @@ import type { BridgeTool } from './pm-tools.js';
 import { toolBridge } from './pm-tools.js';
 import { riskOf } from './risk.js';
 import { commandSegments, expandHome, insideAny, isInside, words } from './shell.js';
+import { cumulativeGrowth } from './token-watch.js';
 
 /** One permission request, with what Security needs to judge it. */
 export interface SecurityRequest {
@@ -103,8 +104,8 @@ export function sumTokens(usage: RunUsage): TokenCounts {
 
 /** A batch that takes longer is treated as unanswered, so its requests go to the user. */
 const BATCH_TIMEOUT_MS = 120_000;
-/** The conversation is replaced, with a handoff, once its context passes this share. */
-const HANDOFF_SHARE = 0.6;
+/** The conversation is replaced, with a handoff, once its context passes this percentage. */
+const HANDOFF_PCT = 60;
 const HANDOFF_LIMIT = 8_000;
 const RECENT = 50;
 const SHELL_OPERATORS = /[;&|<>$`()\n\\]/;
@@ -350,7 +351,7 @@ export class Security {
           ? 'Security gave no decision for this request.'
           : `Security failed: ${result.detail ?? 'unknown'}`,
       );
-      if (result.completed && result.contextTokens > result.contextWindow * HANDOFF_SHARE)
+      if (result.completed && contextPct(result.contextTokens, result.contextWindow) > HANDOFF_PCT)
         await this.handOff('its context is filling up');
     } catch (error) {
       this.host.notice(`Security failed: ${(error as Error).message}`, tasks);
@@ -497,11 +498,9 @@ export class Security {
     if (!usage) return;
     const state = this.state();
     const before = resume ? (state.conversationUsage ?? NO_TOKENS) : NO_TOKENS;
-    const grown = (key: keyof TokenCounts) =>
-      // A counter that went down was reset (e.g. after compaction); all of it is new.
-      usage[key] >= before[key] ? usage[key] - before[key] : usage[key];
     const tokens = { ...state.tokens };
-    for (const key of Object.keys(NO_TOKENS) as (keyof TokenCounts)[]) tokens[key] += grown(key);
+    for (const key of Object.keys(NO_TOKENS) as (keyof TokenCounts)[])
+      tokens[key] += cumulativeGrowth(usage[key], before[key]);
     this.save({ ...state, tokens, conversationUsage: usage });
   }
 
