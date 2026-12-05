@@ -155,14 +155,16 @@ export function createApi(
   app.get('/folders', async (c) => c.json(await listFolders(c.req.query('path'))));
   app.get('/folders/inspect', async (c) => c.json(await inspectFolder(c.req.query('path') ?? '')));
 
-  app.get('/agents', async (c) => c.json(await harness.probeAgents()));
-  app.get('/agents/detect', async (c) => c.json(await harness.detectAgents()));
-  app.get('/agents/:id/models', async (c) => c.json(await harness.models(c.req.param('id'))));
+  app.get('/agents', async (c) => c.json(await harness.agents.probeAgents()));
+  app.get('/agents/detect', async (c) => c.json(await harness.agents.detectAgents()));
+  app.get('/agents/:id/models', async (c) =>
+    c.json(await harness.agents.models(c.req.param('id'))),
+  );
   app.post('/agents', async (c) =>
-    c.json(harness.addAgent(await c.req.json<NewAgentProfile>()), 201),
+    c.json(harness.agents.addAgent(await c.req.json<NewAgentProfile>()), 201),
   );
   app.put('/agents/:id/effort', async (c) =>
-    c.json(harness.setAgentEffort(c.req.param('id'), await c.req.json<AgentEffortUpdate>())),
+    c.json(harness.agents.setAgentEffort(c.req.param('id'), await c.req.json<AgentEffortUpdate>())),
   );
 
   app.get('/settings', (c) => c.json(harness.settings()));

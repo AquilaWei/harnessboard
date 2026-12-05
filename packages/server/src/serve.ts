@@ -32,7 +32,10 @@ export interface RunningServer {
  */
 export async function startServer(config: HarnessConfig): Promise<RunningServer> {
   const harness = Harness.open(config, { settingsFile: userConfigFile() });
-  const [agents, detected] = await Promise.all([harness.probeAgents(), harness.detectAgents()]);
+  const [agents, detected] = await Promise.all([
+    harness.agents.probeAgents(),
+    harness.agents.detectAgents(),
+  ]);
   const app = new Hono();
   const sessions = new Sessions();
   app.use('*', access(harness, sessions, Date.now, cachedTailscaleHost()));

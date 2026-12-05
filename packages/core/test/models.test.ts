@@ -208,7 +208,7 @@ describe('Harness.models', () => {
 
   it("returns the profile CLI's models", async () => {
     open(() => Promise.resolve(listed));
-    expect(await harness.models('claude')).toEqual(listed);
+    expect(await harness.agents.models('claude')).toEqual(listed);
   });
 
   it("drops the models' efforts when the CLI can not take an effort", async () => {
@@ -224,7 +224,7 @@ describe('Harness.models', () => {
       },
     ];
     open(() => Promise.resolve(withEfforts), false);
-    expect(await harness.models('claude')).toEqual(listed);
+    expect(await harness.agents.models('claude')).toEqual(listed);
   });
 
   it('asks the CLI only once while the list is fresh', async () => {
@@ -233,23 +233,25 @@ describe('Harness.models', () => {
       calls += 1;
       return Promise.resolve(listed);
     });
-    await harness.models('claude');
-    await harness.models('claude');
+    await harness.agents.models('claude');
+    await harness.agents.models('claude');
     expect(calls).toBe(1);
   });
 
   it('is empty when the CLI can not list its models', async () => {
     open(undefined);
-    expect(await harness.models('claude')).toEqual([]);
+    expect(await harness.agents.models('claude')).toEqual([]);
   });
 
   it('is empty when listing fails', async () => {
     open(() => Promise.reject(new Error('unknown command debug')));
-    expect(await harness.models('claude')).toEqual([]);
+    expect(await harness.agents.models('claude')).toEqual([]);
   });
 
   it('throws for a profile that is not configured', async () => {
     open(() => Promise.resolve(listed));
-    await expect(harness.models('nope')).rejects.toThrow('agent profile "nope" is not configured');
+    await expect(harness.agents.models('nope')).rejects.toThrow(
+      'agent profile "nope" is not configured',
+    );
   });
 });

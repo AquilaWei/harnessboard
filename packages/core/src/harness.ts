@@ -12,27 +12,17 @@ import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AGENT_PROVIDERS,
-  DEFAULT_COMMANDS,
   DEFAULT_PRESET,
   assertToolRules,
   definedOnly,
-  isEffortId,
-  isModelId,
-  isProfileId,
   presetRules,
   quotaPauseLevel,
   pmThresholds,
   resolveThresholds,
 } from '@harnessboard/shared';
 import type {
-  AgentEffortUpdate,
   AgentEvent,
-  AgentInfo,
-  AgentProfile,
   AgentProvider,
-  DetectedAgent,
-  ModelInfo,
-  NewAgentProfile,
   CommitInfo,
   CommitSpan,
   CreateTaskInput,
@@ -59,9 +49,6 @@ import {
   DEFAULT_AGENT,
   EDITABLE_SETTINGS,
   loadProjectConfig,
-  saveUserAgent,
-  saveUserAgentEffort,
-  withEffort,
   saveUserConfig,
   validate,
 } from './config.js';
@@ -69,13 +56,12 @@ import { mergeMessage } from './commit-check.js';
 import type { EditableSettings, HarnessConfig } from './config.js';
 import { inspectFolder, resolveRepository } from './folders.js';
 import { readGuidelines } from './guidelines.js';
-import { probe } from './process.js';
-import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
 import { isQuotaLimited, runSession } from './runner.js';
 import type { SessionOutcome } from './runner.js';
 import { dueForRetry, promotable, quotaBlocks, startable } from './scheduler.js';
 import { Store } from './store.js';
+import { AgentRegistry, effortOrNull, modelOrNull } from './agent-registry.js';
 import { PermissionDesk } from './permission-desk.js';
 import { Security, sumTokens } from './security.js';
 import type { SecurityRun, SecurityRunResult } from './security.js';
@@ -112,8 +98,6 @@ export const DEFAULT_ALLOWED_TOOLS = presetRules([DEFAULT_PRESET]);
 const TICK_MS = 5_000;
 /** How often usage that CLIs record themselves (rather than report) is read again. */
 const QUOTA_READ_MS = 60_000;
-/** How long a profile's model list is reused before its CLI is asked again. */
-const MODELS_TTL_MS = 10 * 60_000;
 export interface HarnessOptions {
   /** Where runtime setting changes are saved; omitted keeps them in memory (tests). */
   settingsFile?: string | null;
@@ -171,9 +155,7 @@ export class Harness {
   private readonly lastContext = new Map<string, number>();
   /** Running sessions the pause level stops, by session id, with the platform they use. */
   private readonly quotaStops = new Map<string, { provider: AgentProvider; stop: () => void }>();
-  private readonly adapters = new Map<string, AgentAdapter>();
   private quotaReadAt = 0;
-  private readonly modelLists = new Map<string, { at: number; models: ModelInfo[] }>();
   private readonly activities = new Map<number, TaskActivity>();
   /** The tool uses agents wait on, until the rules, Security or the user answer them. */
   private readonly desk: PermissionDesk;
@@ -182,8 +164,8 @@ export class Harness {
   /** Decides the permission requests the fixed rules do not settle; one for all tasks. */
   readonly security: Security;
   private readonly settingsFile: string | null;
-  private readonly adapterFactory: AdapterFactory;
-  private readonly detectCommands: Record<AgentProvider, string>;
+  /** The configured agent profiles and their CLIs. */
+  readonly agents: AgentRegistry;
 
   constructor(
     readonly config: HarnessConfig,
@@ -200,8 +182,12 @@ export class Harness {
         : undefined,
     );
     this.settingsFile = options.settingsFile ?? null;
-    this.adapterFactory = options.adapterFactory ?? createAdapter;
-    this.detectCommands = options.detectCommands ?? DEFAULT_COMMANDS;
+    this.agents = new AgentRegistry(
+      config,
+      this.settingsFile,
+      options.adapterFactory,
+      options.detectCommands,
+    );
     this.security = new Security({
       config,
       unavailable: (agentId) => this.securityUnavailable(agentId),
@@ -237,119 +223,6 @@ export class Harness {
   static open(config: HarnessConfig, options: HarnessOptions = {}): Harness {
     const store = new Store(path.join(config.dataDir, 'harness.db'));
     return new Harness(config, store, options);
-  }
-
-  /** The adapter for an agent profile. Throws when the profile is not configured. */
-  adapterFor(agentId: string): AgentAdapter {
-    let adapter = this.adapters.get(agentId);
-    if (!adapter) {
-      const profile = this.config.agents[agentId];
-      if (!profile) throw new Error(`agent profile "${agentId}" is not configured`);
-      adapter = this.adapterFactory(profile);
-      this.adapters.set(agentId, adapter);
-    }
-    return adapter;
-  }
-
-  /** Runs every profile's version command; a profile whose CLI fails is reported, not thrown. */
-  async probeAgents(): Promise<AgentInfo[]> {
-    return Promise.all(
-      Object.entries(this.config.agents).map(async ([id, profile]) => {
-        const adapter = this.adapterFor(id);
-        try {
-          const version = await probe(adapter.command, adapter.versionArgs);
-          return { id, profile, ok: true, version, error: null };
-        } catch (err) {
-          return { id, profile, ok: false, version: null, error: (err as Error).message };
-        }
-      }),
-    );
-  }
-
-  /**
-   * Looks for each provider's CLI under its usual command and reports the ones that run,
-   * with the profile already using it, if any. A CLI that is missing or fails is left out.
-   */
-  async detectAgents(): Promise<DetectedAgent[]> {
-    const found = await Promise.all(
-      AGENT_PROVIDERS.map(async (provider): Promise<DetectedAgent | null> => {
-        const command = this.detectCommands[provider];
-        const adapter = this.adapterFactory({ provider, command, model: null });
-        try {
-          const version = await probe(adapter.command, adapter.versionArgs);
-          const profile = Object.entries(this.config.agents).find(
-            ([, p]) => p.provider === provider && p.command === command,
-          );
-          return { provider, command, version, profileId: profile?.[0] ?? null };
-        } catch {
-          return null; // not installed here: nothing to offer
-        }
-      }),
-    );
-    return found.filter((agent) => agent !== null);
-  }
-
-  /**
-   * Adds an agent profile and saves it to the user config file, so it can be picked for
-   * tasks at once. Throws when the id is invalid or taken, the provider is unknown, the
-   * command is empty, or the model or effort is not valid; nothing changes then.
-   */
-  addAgent(input: NewAgentProfile): AgentProfile {
-    // Input comes from HTTP as well, so its field types are checked rather than trusted.
-    const { id, provider } = input;
-    if (typeof id !== 'string' || !isProfileId(id)) {
-      throw new Error(`invalid agent profile id: ${JSON.stringify(id)}`);
-    }
-    if (this.config.agents[id]) throw new Error(`agent profile "${id}" already exists`);
-    const command = typeof input.command === 'string' ? input.command.trim() : '';
-    const model = typeof input.model === 'string' ? input.model.trim() || null : null;
-    if (model !== null && !isModelId(model)) {
-      throw new Error(`invalid model id: ${JSON.stringify(model)}`);
-    }
-    const effort = effortOrNull(input.effort);
-    const profile: AgentProfile = { provider, command, model, ...(effort ? { effort } : {}) };
-    validate({ ...this.config, agents: { ...this.config.agents, [id]: profile } });
-    this.config.agents[id] = profile;
-    if (this.settingsFile) saveUserAgent(id, profile, this.settingsFile);
-    return profile;
-  }
-
-  /**
-   * Sets or (with `null`) removes a profile's default reasoning effort and saves it to the
-   * user config file; sessions started from then on use it. Throws when the profile is not
-   * configured or the effort is not an effort id; nothing changes then.
-   */
-  setAgentEffort(agentId: string, update: AgentEffortUpdate): AgentProfile {
-    const current = this.config.agents[agentId];
-    if (!current) throw new Error(`agent profile "${agentId}" is not configured`);
-    const effort = effortOrNull(update.effort);
-    const profile = withEffort(current, effort);
-    this.config.agents[agentId] = profile;
-    if (this.settingsFile) saveUserAgentEffort(agentId, effort, profile, this.settingsFile);
-    return profile;
-  }
-
-  /**
-   * The models an agent profile's CLI offers, cached for {@link MODELS_TTL_MS} because
-   * listing them may start the CLI. Empty when the CLI can not list them or listing fails;
-   * a model id can still be typed then. Throws when the profile is not configured.
-   */
-  async models(agentId: string): Promise<ModelInfo[]> {
-    const adapter = this.adapterFor(agentId);
-    const cached = this.modelLists.get(agentId);
-    if (cached && cached.at > Date.now() - MODELS_TTL_MS) return cached.models;
-    let models: ModelInfo[] = [];
-    try {
-      models = (await adapter.listModels?.()) ?? [];
-    } catch {
-      // An older CLI without a model catalog: the picker offers typing an id instead.
-    }
-    // The board offers an effort only from this list, so a CLI that ignores it offers none.
-    if (!adapter.capabilities.effort) {
-      models = models.map((m) => ({ ...m, efforts: [], defaultEffort: null }));
-    }
-    this.modelLists.set(agentId, { at: Date.now(), models });
-    return models;
   }
 
   /** What a running task is doing right now; `null` when it is not running. */
@@ -1565,7 +1438,7 @@ export class Harness {
     this.quotaReadAt = now;
     for (const provider of AGENT_PROVIDERS) {
       const agentId = this.profilesOf(provider)[0];
-      const adapter = agentId ? this.adapterFor(agentId) : null;
+      const adapter = agentId ? this.agents.adapterFor(agentId) : null;
       if (adapter) await this.readQuota(provider, adapter);
     }
   }
@@ -1632,7 +1505,7 @@ export class Harness {
             config: this.config,
             localAi: this.localAi,
             run: async (current, plan, sessionId, signal) => {
-              const adapter = this.adapterFor(plan.agentId);
+              const adapter = this.agents.adapterFor(plan.agentId);
               await adapter.ensureReady?.();
               this.setActivity(task.id, {
                 phase: plan.role === 'pm' ? 'managing' : 'working',
@@ -1978,7 +1851,7 @@ export class Harness {
 
   /** One Security turn: a read-only session with only Security's tools, in its own folder. */
   private async runSecurity(run: SecurityRun, signal: AbortSignal): Promise<SecurityRunResult> {
-    const adapter = this.adapterFor(run.agentId);
+    const adapter = this.agents.adapterFor(run.agentId);
     const profile = this.config.agents[run.agentId]!;
     let agentSessionId = run.resume;
     let contextTokens = 0;
@@ -2093,26 +1966,6 @@ export class Harness {
   private emit(event: HarnessEvent): void {
     for (const listener of this.listeners) listener(event);
   }
-}
-
-/** A trimmed model id, or `null` for empty; throws on anything that is not a model id. */
-function modelOrNull(model: string | null | undefined): string | null {
-  const trimmed = model?.trim();
-  if (!trimmed) return null;
-  if (!isModelId(trimmed)) {
-    throw new Error(`"${trimmed}" is not a model id; use e.g. opus, sonnet or claude-opus-5-5`);
-  }
-  return trimmed;
-}
-
-/** A trimmed effort level, or `null` for empty; throws on anything that is not one. */
-function effortOrNull(effort: string | null | undefined): string | null {
-  const trimmed = effort?.trim();
-  if (!trimmed) return null;
-  if (!isEffortId(trimmed)) {
-    throw new Error(`"${trimmed}" is not a reasoning effort; use e.g. low, medium or high`);
-  }
-  return trimmed;
 }
 
 function withTool(tools: string[], rule: string): string[] {
