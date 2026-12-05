@@ -1065,8 +1065,6 @@ export class PmWorkflow {
     this.integrations.add(cwd);
     const sessionId = randomUUID();
     const pm = this.latest.pm!;
-    let sessionStarted = false;
-    let sessionEnded = false;
     const report = (status: string, detail: unknown) => {
       this.host.store.appendEvent(this.task.id, sessionId, 'pm_integration', {
         workId: work.id,
@@ -1088,25 +1086,24 @@ export class PmWorkflow {
       if (!existsSync(path.resolve(cwd, merging)))
         throw new Error('No pending merge conflict requires PM repair');
       this.host.store.startSession(sessionId, this.task.id, 'pm', pm.agentId, null);
-      sessionStarted = true;
       report('running', null);
-      const outcome = await this.host.run(
-        { ...this.latest, worktreePath: cwd },
-        {
-          role: 'pm',
-          agentId: pm.agentId,
-          access: 'edit',
-          cwd,
-          resume: null,
-          model: pm.model,
-          effort: pm.effort,
-          prompt: `Resolve this integration only. Reason: ${reason}. Worktree: ${cwd}. Allowed paths: ${JSON.stringify(work.writePaths)}. Preserve existing work. Resolve the pending merge, run ${command}, and commit using the repository rules. Do not delegate or change task scope. Report exact changes and verification.`,
-        },
-        sessionId,
-        this.signal,
+      const outcome = await this.recorded(sessionId, () =>
+        this.host.run(
+          { ...this.latest, worktreePath: cwd },
+          {
+            role: 'pm',
+            agentId: pm.agentId,
+            access: 'edit',
+            cwd,
+            resume: null,
+            model: pm.model,
+            effort: pm.effort,
+            prompt: `Resolve this integration only. Reason: ${reason}. Worktree: ${cwd}. Allowed paths: ${JSON.stringify(work.writePaths)}. Preserve existing work. Resolve the pending merge, run ${command}, and commit using the repository rules. Do not delegate or change task scope. Report exact changes and verification.`,
+          },
+          sessionId,
+          this.signal,
+        ),
       );
-      this.host.store.endSession(sessionId, outcome.reason);
-      sessionEnded = true;
       if (outcome.reason !== 'completed' || this.signal.aborted)
         throw new Error(`Integration session ended: ${outcome.reason}; merge state preserved`);
       const violation = await this.ownershipFailure(work);
@@ -1128,8 +1125,6 @@ export class PmWorkflow {
       this.record({ ...this.work(work.id), head });
       report('completed', { head, verification });
     } catch (error) {
-      if (sessionStarted && !sessionEnded)
-        this.host.store.endSession(sessionId, this.signal.aborted ? 'stopped' : 'error');
       report('failed', { message: (error as Error).message, mergeStatePreserved: true });
       throw error;
     } finally {
@@ -1352,28 +1347,32 @@ export class PmWorkflow {
               : {}),
             runMs: work.runMs ?? 0,
           });
-          const outcome = await this.host.run(
-            { ...this.latest, worktreePath: cwd },
-            {
-              role: work.executor === 'pm' ? 'pm' : 'worker',
-              agentId: work.agentId,
-              access: work.access,
-              cwd,
-              resume,
-              prompt: this.workerPrompt(work, resume, message, canDelegate),
-              model: work.model,
-              effort: work.effort,
-              ...(bridge ? { mcpServers: { harnessboard: bridge.server } } : {}),
-              onEvent: (event) => this.watchdog.event(workId, event),
-              onPermission: (waiting) =>
-                waiting ? this.watchdog.pause(workId) : this.watchdog.resume(workId),
-            },
+          const outcome = await this.recorded(
             id,
+            () =>
+              this.host.run(
+                { ...this.latest, worktreePath: cwd },
+                {
+                  role: work.executor === 'pm' ? 'pm' : 'worker',
+                  agentId: work.agentId,
+                  access: work.access,
+                  cwd,
+                  resume,
+                  prompt: this.workerPrompt(work, resume, message, canDelegate),
+                  model: work.model,
+                  effort: work.effort,
+                  ...(bridge ? { mcpServers: { harnessboard: bridge.server } } : {}),
+                  onEvent: (event) => this.watchdog.event(workId, event),
+                  onPermission: (waiting) =>
+                    waiting ? this.watchdog.pause(workId) : this.watchdog.resume(workId),
+                },
+                id,
+                AbortSignal.any([signal, turn.abort.signal]),
+              ),
             AbortSignal.any([signal, turn.abort.signal]),
           );
           const timing = this.watchdog.stop(workId);
           this.turns.delete(work.id);
-          this.host.store.endSession(id, outcome.reason);
           if (
             !(await this.finishWorkerTurn(work, outcome, turn, signal, {
               timing,
@@ -1768,6 +1767,25 @@ export class PmWorkflow {
   }
 
   /**
+   * Runs one agent session and records its end, also when the run throws (`stopped` while the
+   * task stops, otherwise `error`), so no session stays open in the task's history.
+   */
+  private async recorded(
+    sessionId: string,
+    run: () => Promise<SessionOutcome>,
+    signal = this.signal,
+  ): Promise<SessionOutcome> {
+    try {
+      const outcome = await run();
+      this.host.store.endSession(sessionId, outcome.reason);
+      return outcome;
+    } catch (error) {
+      this.host.store.endSession(sessionId, signal.aborted ? 'stopped' : 'error');
+      throw error;
+    }
+  }
+
+  /**
    * One extra turn in a conversation about to be retired, in which the PM records what the
    * next conversation needs (see `handoffPrompt`). `false` when the PM must stop (quota,
    * cancellation); any other failure only means the next conversation starts without a brief.
@@ -1780,27 +1798,28 @@ export class PmWorkflow {
     this.current = true;
     let outcome: SessionOutcome;
     try {
-      outcome = await this.host.run(
-        this.latest,
-        {
-          role: 'pm',
-          agentId: pm.agentId,
-          access: 'readOnly',
-          resume: previous,
-          prompt: handoffPrompt(reason),
-          model: pm.model,
-          effort: pm.effort,
-          mcpServers: { harnessboard: server },
-          noCompact: true,
-        },
-        previous.id,
-        this.signal,
+      outcome = await this.recorded(previous.id, () =>
+        this.host.run(
+          this.latest,
+          {
+            role: 'pm',
+            agentId: pm.agentId,
+            access: 'readOnly',
+            resume: previous,
+            prompt: handoffPrompt(reason),
+            model: pm.model,
+            effort: pm.effort,
+            mcpServers: { harnessboard: server },
+            noCompact: true,
+          },
+          previous.id,
+          this.signal,
+        ),
       );
     } finally {
       this.current = false;
       this.handingOff = false;
     }
-    this.host.store.endSession(previous.id, outcome.reason);
     if (outcome.reason === 'quota') {
       this.paused = true;
       this.host.status(this.task.id, 'waiting_quota');
@@ -1977,25 +1996,26 @@ export class PmWorkflow {
     const status = await porcelainStatus(this.task.worktreePath!);
     this.questionCreated = false;
     this.current = true;
-    const outcome = await this.host.run(
-      this.latest,
-      {
-        role: 'pm',
-        agentId: pm.agentId,
-        access: 'readOnly',
-        resume,
-        prompt,
-        // Standing instructions, which compaction keeps, so messages never resend them.
-        systemPrompt: PM_SYSTEM_PROMPT,
-        model: pm.model,
-        effort: pm.effort,
-        mcpServers: { harnessboard: server },
-      },
-      this.pmSessionId,
-      this.signal,
+    const outcome = await this.recorded(this.pmSessionId, () =>
+      this.host.run(
+        this.latest,
+        {
+          role: 'pm',
+          agentId: pm.agentId,
+          access: 'readOnly',
+          resume,
+          prompt,
+          // Standing instructions, which compaction keeps, so messages never resend them.
+          systemPrompt: PM_SYSTEM_PROMPT,
+          model: pm.model,
+          effort: pm.effort,
+          mcpServers: { harnessboard: server },
+        },
+        this.pmSessionId,
+        this.signal,
+      ),
     );
     this.current = false;
-    store.endSession(this.pmSessionId, outcome.reason);
     store.appendEvent(this.task.id, this.pmSessionId, 'pm_reply', { text: outcome.finalText });
     // Attribute concurrent worker writes before applying the additional read-only integrity check.
     if (

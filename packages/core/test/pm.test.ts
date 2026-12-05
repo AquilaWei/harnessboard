@@ -1656,3 +1656,11 @@ it('sends the full work tree again after the conversation was compacted', async 
   store.appendEvent(task.id, 'saved-pm', 'compacted', {});
   expect(await resumedTurnPrompt()).toContain('First survey finished');
 });
+
+it('closes the PM session as an error when its run throws', async () => {
+  host.run = async () => {
+    throw new Error('spawn failed');
+  };
+  await engine.run().catch(() => {});
+  expect(store.listSessions(task.id).map((session) => session.endReason)).toEqual(['error']);
+});
