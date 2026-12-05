@@ -86,9 +86,9 @@ async function runningCodexTask(usedPercent: number) {
 
 /** The next tick is due to read Codex's usage again. */
 async function tickAfterAMinute(): Promise<void> {
-  const readQuotas = harness['readQuotas'].bind(harness);
+  const readQuotas = harness['quotas'].readAll.bind(harness['quotas']);
   let read: Promise<void> | undefined;
-  harness['readQuotas'] = (now) => (read = readQuotas(now));
+  harness['quotas'].readAll = (now) => (read = readQuotas(now));
   harness.tick(Date.now() + 61_000);
   expect(read).toBeDefined();
   await read;
@@ -104,7 +104,7 @@ it('pauses when quota changes while a recorded session is still being prepared',
   const run = harness['runOne'].bind(harness);
   harness['runOne'] = async (...args) => {
     codexUsage(95);
-    await harness['readQuotas'](Date.now());
+    await harness['quotas'].readAll(Date.now());
     return run(...args);
   };
   const task = await runningCodexTask(50);

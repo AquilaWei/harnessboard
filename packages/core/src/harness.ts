@@ -36,7 +36,6 @@ import type {
   LegacyTask,
   PermissionDecision,
   PermissionRequest,
-  QuotaInfo,
   UsageRecord,
   Task,
   TaskActivity,
@@ -57,10 +56,11 @@ import type { EditableSettings, HarnessConfig } from './config.js';
 import { inspectFolder, resolveRepository } from './folders.js';
 import { readGuidelines } from './guidelines.js';
 import type { AdapterFactory } from './providers.js';
-import { isQuotaLimited, runSession } from './runner.js';
+import { runSession } from './runner.js';
 import type { SessionOutcome } from './runner.js';
-import { dueForRetry, promotable, quotaBlocks, startable } from './scheduler.js';
+import { dueForRetry, promotable, startable } from './scheduler.js';
 import { Store } from './store.js';
+import { QuotaTracker } from './quota-tracker.js';
 import { AgentRegistry, effortOrNull, modelOrNull } from './agent-registry.js';
 import { PermissionDesk } from './permission-desk.js';
 import { Security, sumTokens } from './security.js';
@@ -96,8 +96,6 @@ import {
 export const DEFAULT_ALLOWED_TOOLS = presetRules([DEFAULT_PRESET]);
 
 const TICK_MS = 5_000;
-/** How often usage that CLIs record themselves (rather than report) is read again. */
-const QUOTA_READ_MS = 60_000;
 export interface HarnessOptions {
   /** Where runtime setting changes are saved; omitted keeps them in memory (tests). */
   settingsFile?: string | null;
@@ -150,12 +148,9 @@ export class Harness {
   private readonly listeners = new Set<(event: HarnessEvent) => void>();
   readonly localAi: LocalAiService;
   readonly pricing: PricingService;
-  private readonly quotas = new Map<AgentProvider, QuotaInfo>();
+  private readonly quotas: QuotaTracker;
   /** The context reading last stored per session, so a repeated one is not stored again. */
   private readonly lastContext = new Map<string, number>();
-  /** Running sessions the pause level stops, by session id, with the platform they use. */
-  private readonly quotaStops = new Map<string, { provider: AgentProvider; stop: () => void }>();
-  private quotaReadAt = 0;
   private readonly activities = new Map<number, TaskActivity>();
   /** The tool uses agents wait on, until the rules, Security or the user answer them. */
   private readonly desk: PermissionDesk;
@@ -188,6 +183,7 @@ export class Harness {
       options.adapterFactory,
       options.detectCommands,
     );
+    this.quotas = new QuotaTracker(config, this.agents, (event) => this.emit(event), store);
     this.security = new Security({
       config,
       unavailable: (agentId) => this.securityUnavailable(agentId),
@@ -208,15 +204,9 @@ export class Harness {
         this.emit({ type: 'task', taskId, status: this.requireTask(taskId).status }),
       wakePm: (taskId) => this.pms.get(taskId)?.notify('state'),
       isRunning: (taskId) => this.running.has(taskId),
-      quotaBlocked: (provider, now) => this.quotaBlocked(provider, now),
+      quotaBlocked: (provider, now) => this.quotas.blocked(provider, now),
       saveRules: (taskId, rules, scope) => this.saveRules(taskId, rules, scope),
     });
-    // Restore the last known quotas so a restart does not forget a nearly used-up window.
-    for (const provider of AGENT_PROVIDERS) {
-      const event = store.lastAgentEvent('quota', this.profilesOf(provider));
-      const quota = (event?.data as { quota?: QuotaInfo } | undefined)?.quota;
-      if (quota) this.quotas.set(provider, quota);
-    }
   }
 
   /** Opens the default database under the configured data directory. */
@@ -346,7 +336,7 @@ export class Harness {
       if (task.status === 'done') this.scheduleCleanup(task.id);
     }
     // Codex's usage is not in the store, so it is read before a queued task may go.
-    await this.readQuotas(Date.now());
+    await this.quotas.readAll(Date.now());
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.tick();
   }
@@ -1324,9 +1314,9 @@ export class Harness {
   status(): HarnessStatus {
     return {
       running: [...this.running.keys()],
-      quotas: Object.fromEntries(this.quotas),
+      quotas: this.quotas.all(),
       localAi: this.localAi.status(),
-      quotaPaused: AGENT_PROVIDERS.filter((p) => this.quotaBlocked(p, Date.now())),
+      quotaPaused: AGENT_PROVIDERS.filter((p) => this.quotas.blocked(p, Date.now())),
       maxConcurrent: this.config.maxConcurrent,
       configFile: this.settingsFile,
     };
@@ -1341,7 +1331,7 @@ export class Harness {
 
   /** Starts queued tasks up to the concurrency limit and wakes quota-paused ones. */
   tick(now = Date.now()): void {
-    if (now - this.quotaReadAt >= QUOTA_READ_MS) void this.readQuotas(now);
+    if (this.quotas.readDue(now)) void this.quotas.readAll(now);
     this.desk.releaseHeld(now);
     for (const task of dueForRetry(this.store.listTasks(), now)) {
       this.setStatus(task.id, 'queued', { resumeAt: null });
@@ -1349,9 +1339,9 @@ export class Harness {
     for (const task of this.store.listTasks()) {
       if (
         task.status === 'waiting_quota' &&
-        !this.agentBlocked(task.pm!.agentId, now) &&
+        !this.quotas.agentBlocked(task.pm!.agentId, now) &&
         !quotaHeld(pmWork(this.store, task.id), task.pm!, (agentId) =>
-          this.agentBlocked(agentId, now),
+          this.quotas.agentBlocked(agentId, now),
         ).length
       )
         this.setStatus(task.id, 'queued', { resumeAt: null });
@@ -1402,95 +1392,8 @@ export class Harness {
   private nextSessionBlocked(task: Task, now: number): boolean {
     return (
       !!this.store.lastEvent(task.id, 'criteria_approved') &&
-      this.agentBlocked(task.pm!.agentId, now)
+      this.quotas.agentBlocked(task.pm!.agentId, now)
     );
-  }
-
-  /** The agent profile's platform is out of quota; never for an unknown profile. */
-  private agentBlocked(agentId: string, now: number): boolean {
-    const profile = this.config.agents[agentId];
-    return profile !== undefined && this.quotaBlocked(profile.provider, now);
-  }
-
-  private quotaBlocked(provider: AgentProvider, now: number): boolean {
-    const quota = this.quotas.get(provider) ?? null;
-    return quotaBlocks(quota, now, quotaPauseLevel(this.config, provider));
-  }
-
-  /**
-   * Stops the platform's running sessions once its latest usage reaches the pause level.
-   * Past the limit itself the CLI ends them with the platform's own error and reset time.
-   */
-  private pauseOverQuota(provider: AgentProvider, now: number): void {
-    const quota = this.quotas.get(provider) ?? null;
-    if (isQuotaLimited(quota) || !this.quotaBlocked(provider, now)) return;
-    for (const session of this.quotaStops.values()) {
-      if (session.provider === provider) session.stop();
-    }
-  }
-
-  /**
-   * Reads usage from the records of CLIs that keep it there instead of reporting it while
-   * they run (Codex), so it shows and pauses sessions like Claude Code's. Usage the user ran
-   * up outside Harnessboard counts too.
-   */
-  private async readQuotas(now: number): Promise<void> {
-    this.quotaReadAt = now;
-    for (const provider of AGENT_PROVIDERS) {
-      const agentId = this.profilesOf(provider)[0];
-      const adapter = agentId ? this.agents.adapterFor(agentId) : null;
-      if (adapter) await this.readQuota(provider, adapter);
-    }
-  }
-
-  /** The provider's usage from its records, also shown on the board; `null` when unknown. */
-  private async readQuota(
-    provider: AgentProvider,
-    adapter: AgentAdapter,
-  ): Promise<QuotaInfo | null> {
-    if (!adapter.readQuota) return null;
-    try {
-      const quota = await adapter.readQuota();
-      if (!quota) return null;
-      this.quotas.set(provider, quota);
-      this.emit({ type: 'quota', provider, quota });
-      this.pauseOverQuota(provider, Math.max(Date.now(), this.quotaReadAt));
-      return quota;
-    } catch {
-      return null; // its records could not be read this time; the last reading stays
-    }
-  }
-
-  /**
-   * Records a refusal whose usage figures do not show it, so the platform counts as out of
-   * quota until the reading's reset, or the retry
-   * interval when it has none still ahead. A reading taken before the refusal (Codex writes
-   * one per model call) still says requests are allowed, and a PM task would otherwise be
-   * started again at once, only to be refused again.
-   */
-  private refusedQuota(provider: AgentProvider, reading: QuotaInfo | null): QuotaInfo {
-    const now = Date.now();
-    const quota: QuotaInfo = {
-      fiveHourUtilization: null,
-      sevenDayUtilization: null,
-      fiveHourResetsAt: null,
-      sevenDayResetsAt: null,
-      ...reading,
-      status: 'rejected',
-      resetsAt:
-        reading?.resetsAt && reading.resetsAt > now
-          ? reading.resetsAt
-          : now + this.config.quotaRetryMinutes * 60_000,
-    };
-    this.quotas.set(provider, quota);
-    this.emit({ type: 'quota', provider, quota });
-    return quota;
-  }
-
-  private profilesOf(provider: AgentProvider): string[] {
-    return Object.entries(this.config.agents)
-      .filter(([, profile]) => profile.provider === provider)
-      .map(([id]) => id);
   }
 
   private async runTask(task: Task): Promise<void> {
@@ -1527,8 +1430,8 @@ export class Harness {
                 status === 'running' && this.desk.userWaiting(id) ? 'awaiting_permission' : status,
               );
             },
-            blocked: (agentId) => this.agentBlocked(agentId, Date.now()),
-            quota: (agentId) => this.quotas.get(this.config.agents[agentId]!.provider) ?? null,
+            blocked: (agentId) => this.quotas.agentBlocked(agentId, Date.now()),
+            quota: (agentId) => this.quotas.get(this.config.agents[agentId]!.provider),
             permissions: (id) => this.permissionRequests(id),
             notice: (id, message) => this.notice(id, message),
             updated: (id) =>
@@ -1685,19 +1588,14 @@ export class Harness {
     // The sessions the pause level keeps from starting also stop when it is reached mid-run;
     // a spec discussion is never kept from starting, so it is not stopped either.
     if (this.store.lastEvent(task.id, 'criteria_approved')) {
-      this.quotaStops.set(sessionId, {
-        provider,
-        stop: () => {
-          if (quotaPause || safetyPause || replied) return;
-          quotaPause = true;
-          const used = Math.round((this.quotas.get(provider)?.fiveHourUtilization ?? 0) * 100);
-          const level = Math.round(quotaPauseLevel(this.config, provider) * 100);
-          this.notice(task.id, `Paused for quota: ${provider} at ${used}% (pause level ${level}%)`);
-          this.running.get(task.id)?.abort();
-        },
+      this.quotas.watch(sessionId, provider, () => {
+        if (quotaPause || safetyPause || replied) return;
+        quotaPause = true;
+        const used = Math.round((this.quotas.get(provider)?.fiveHourUtilization ?? 0) * 100);
+        const level = Math.round(quotaPauseLevel(this.config, provider) * 100);
+        this.notice(task.id, `Paused for quota: ${provider} at ${used}% (pause level ${level}%)`);
+        this.running.get(task.id)?.abort();
       });
-      // Quota may have changed while this session was being prepared, before registration.
-      this.pauseOverQuota(provider, Math.max(Date.now(), this.quotaReadAt));
     }
     let latestUsage = previous?.usage ?? null;
     const monitor = (event: AgentEvent) => {
@@ -1810,7 +1708,7 @@ export class Harness {
       onCompacted: () => this.store.appendEvent(task.id, sessionId, 'compacted', {}),
       onStderr: (line) => this.store.appendEvent(task.id, sessionId, 'stderr', { line }),
     });
-    this.quotaStops.delete(sessionId);
+    this.quotas.unwatch(sessionId);
     if (outcome.usage)
       outcome.usage = this.pricing.usage(outcome.usage, provider, (message) => {
         if (this.store.getTask(task.id)) this.notice(task.id, message, sessionId);
@@ -1825,15 +1723,15 @@ export class Harness {
     this.store.appendEvent(task.id, sessionId, 'usage', record);
     if (safetyPause) return { ...outcome, reason: 'safety_pause' };
     if (quotaPause && outcome.reason === 'stopped') {
-      return { ...outcome, reason: 'quota', quota: this.quotas.get(provider) ?? null };
+      return { ...outcome, reason: 'quota', quota: this.quotas.get(provider) };
     }
     // Codex reports no usage while it runs, so its records say when the limit resets.
     if (outcome.reason === 'quota' && !outcome.quota) {
-      const reading = await this.readQuota(provider, adapter);
+      const reading = await this.quotas.read(provider, adapter);
       const quota =
-        reading && this.quotaBlocked(provider, Date.now())
+        reading && this.quotas.blocked(provider, Date.now())
           ? reading
-          : this.refusedQuota(provider, reading);
+          : this.quotas.refused(provider, reading);
       return { ...outcome, quota };
     }
     return outcome;
@@ -1844,7 +1742,7 @@ export class Harness {
     const profile = this.config.agents[agentId];
     if (!profile) return `the agent profile "${agentId}" is not configured`;
     if (profile.sandbox === 'docker') return `the agent profile "${agentId}" runs in a sandbox`;
-    if (this.quotaBlocked(profile.provider, Date.now()))
+    if (this.quotas.blocked(profile.provider, Date.now()))
       return `${profile.provider} is waiting for quota`;
     return null;
   }
@@ -1881,7 +1779,7 @@ export class Harness {
         if (event.kind === 'context') contextTokens = event.tokens;
         if (event.kind === 'quota') {
           this.quotas.set(profile.provider, event.quota);
-          this.pauseOverQuota(profile.provider, Date.now());
+          this.quotas.pauseOver(profile.provider, Date.now());
         }
       },
       onNotice: () => {},
@@ -1917,11 +1815,8 @@ export class Harness {
     if (event.kind === 'tool_result') return;
     // A reading that repeats the last one says nothing new; agents report one per message.
     if (event.kind === 'context' && this.lastContext.get(sessionId) === event.tokens) return;
-    if (
-      event.kind === 'quota' &&
-      JSON.stringify(this.quotas.get(provider)) === JSON.stringify(event.quota)
-    ) {
-      this.pauseOverQuota(provider, Date.now());
+    if (event.kind === 'quota' && this.quotas.unchanged(provider, event.quota)) {
+      this.quotas.pauseOver(provider, Date.now());
       return;
     }
     if (event.kind === 'context') this.lastContext.set(sessionId, event.tokens);
@@ -1932,7 +1827,7 @@ export class Harness {
     }
     if (event.kind === 'quota') this.quotas.set(provider, event.quota);
     this.emit({ type: 'agent', taskId, sessionId, event });
-    if (event.kind === 'quota') this.pauseOverQuota(provider, Date.now());
+    if (event.kind === 'quota') this.quotas.pauseOver(provider, Date.now());
   }
 
   private requireTask(id: number): Task {

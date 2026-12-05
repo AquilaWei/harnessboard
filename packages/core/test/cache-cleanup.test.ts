@@ -120,8 +120,7 @@ it('preserves delivery directories', async () => {
 it('startup sweeps historical completed tasks', async () => {
   harness.store.updateTask(task.id, { status: 'done' });
   vi.spyOn(harness, 'tick').mockImplementation(() => {});
-  const internal = harness as unknown as { readQuotas(now: number): Promise<void> };
-  vi.spyOn(internal, 'readQuotas').mockResolvedValue(undefined);
+  vi.spyOn(harness['quotas'], 'readAll').mockResolvedValue(undefined);
   await harness.start();
   await harness.shutdown();
   expect(existsSync(path.join(root, 'target'))).toBe(false);
