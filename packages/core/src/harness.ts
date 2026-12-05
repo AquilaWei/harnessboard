@@ -439,9 +439,11 @@ export class Harness {
    * process that died are re-queued, because their agent process no longer exists.
    * A `base` task among them first gets the end its session never recorded, before any
    * other task can start, so the commits it made before the crash stay its work. Usage only the CLIs' own records hold is read
-   * before anything starts, so a used-up quota is not forgotten across a restart.
+   * before anything starts, so a used-up quota is not forgotten across a restart. Events of
+   * the retired PM secretary are deleted first, after a backup (see `dropRetiredEvents`).
    */
   async start(): Promise<void> {
+    this.dropRetiredEvents();
     for (const task of this.store.listTasks()) {
       const resolved = new Set(
         this.store.eventsOfKind(task.id, 'pm_permission_user').map((event) => {
@@ -954,6 +956,23 @@ export class Harness {
     } finally {
       this.deleting.delete(id);
     }
+  }
+
+  /**
+   * Deletes the retired PM secretary's events once, after copying the whole database to
+   * `backups/` in the data directory. Throws when the backup cannot be written; nothing is
+   * deleted then.
+   */
+  private dropRetiredEvents(): void {
+    if (!this.store.hasRetiredEvents()) return;
+    const backup = path.join(
+      this.config.dataDir,
+      'backups',
+      `harness-before-secretary-removal-${Date.now()}.db`,
+    );
+    this.store.backup(backup);
+    const deleted = this.store.deleteRetiredEvents();
+    console.info(`Removed ${deleted} events of the retired PM secretary; backup: ${backup}`);
   }
 
   /** Tasks of the retired kanban and Loop workflows; they wait for the user to delete them. */

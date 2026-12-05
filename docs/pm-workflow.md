@@ -257,6 +257,10 @@ Tasks of the retired kanban and Loop workflows no longer load or run, and cannot
 converted. A notice above the board, and `hb legacy`, list them; confirming deletes them
 with their worktrees after the database is backed up to `backups/` in the data folder.
 
+The PM secretary was retired in 0.3.20. The first start after updating deletes its events
+(`pm_secretary*`), which nothing reads any more, and shrinks the database file; the
+database is backed up to `backups/` first. Its sessions and their usage stay.
+
 Automated tests cover the tool transport, approval, dispatch, worker reuse, permissions,
 cancellation, concurrency, restart and migration using scripted agents. Live Claude Code
 and Codex model turns, managed nested delegation on live providers and desktop/phone interaction remain separate

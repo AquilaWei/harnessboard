@@ -38,6 +38,10 @@ export interface NewTask {
   agents: TaskAgents;
 }
 
+/** Event kinds of the PM secretary, retired in 0.3.20; nothing reads them any more. */
+const RETIRED_EVENT_KINDS = `('pm_secretary', 'pm_secretary_batch', 'pm_secretary_batch_end',
+  'pm_secretary_escalation')`;
+
 // Each entry upgrades the schema by one version; never edit a shipped entry.
 const MIGRATIONS = [
   `CREATE TABLE tasks (
@@ -466,6 +470,26 @@ export class Store {
       .run(taskId);
     const deleted = Number(result.changes);
     if (deleted > 0) this.db.exec('PRAGMA optimize');
+    return deleted;
+  }
+
+  /** Whether the log still holds events of the retired PM secretary. */
+  hasRetiredEvents(): boolean {
+    return (
+      this.db.prepare(`SELECT 1 FROM events WHERE kind IN ${RETIRED_EVENT_KINDS} LIMIT 1`).get() !==
+      undefined
+    );
+  }
+
+  /**
+   * Deletes the retired PM secretary's events, then rebuilds the file so the space goes back
+   * to the disk. The rebuild blocks and briefly needs free space about the database's size.
+   * Returns how many events were deleted.
+   */
+  deleteRetiredEvents(): number {
+    const result = this.db.prepare(`DELETE FROM events WHERE kind IN ${RETIRED_EVENT_KINDS}`).run();
+    const deleted = Number(result.changes);
+    if (deleted > 0) this.db.exec('VACUUM');
     return deleted;
   }
 
