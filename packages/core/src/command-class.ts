@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import os from 'node:os';
 import path from 'node:path';
+import { expandHome, insideAny, isInside } from './shell.js';
 
 /**
  * What a routine shell command does: `read` only looks at files and the repository, `build`
@@ -162,14 +163,14 @@ export function routineCommand(
     const words = segment.words;
     if (words.length === 0) return null;
     for (const target of segment.writes) {
-      if (!writable(path.resolve(dir, expand(target)), roots)) return null;
+      if (!writable(path.resolve(dir, expandHome(target)), roots)) return null;
     }
     for (const target of segment.reads) {
-      if (isSensitive(path.resolve(dir, expand(target)))) return null;
+      if (isSensitive(path.resolve(dir, expandHome(target)))) return null;
     }
     if (words[0]!.value === 'cd') {
       if (words.length !== 2 || words[1]!.glob) return null;
-      const next = path.resolve(dir, expand(words[1]!.value));
+      const next = path.resolve(dir, expandHome(words[1]!.value));
       if (!insideAny(next, roots)) return null;
       dir = next;
       continue;
@@ -337,7 +338,7 @@ function classify(words: Word[], dir: string, roots: readonly string[]): Routine
 function programName(program: string, dir: string, roots: readonly string[]): string | null {
   if (!program.includes('/')) return program;
   if (program.startsWith('~') && !program.startsWith('~/')) return null;
-  return insideAny(path.resolve(dir, expand(program)), roots) ? path.basename(program) : null;
+  return insideAny(path.resolve(dir, expandHome(program)), roots) ? path.basename(program) : null;
 }
 
 /** `sed -n '<line range>p' <files>`: prints lines and nothing else. */
@@ -364,7 +365,7 @@ function ghRead(args: string[]): boolean {
 function gitRead(words: Word[], dir: string, roots: readonly string[]): boolean {
   let rest = words;
   if (rest[0]?.value === '-C') {
-    if (!rest[1] || !insideAny(path.resolve(dir, expand(rest[1].value)), roots)) return false;
+    if (!rest[1] || !insideAny(path.resolve(dir, expandHome(rest[1].value)), roots)) return false;
     rest = rest.slice(2);
   }
   const [sub, ...args] = rest;
@@ -425,7 +426,7 @@ function readableArgument(word: Word, dir: string): boolean {
   const value = optionValue(word.value);
   if (word.glob && (/^[/~]/.test(value) || value.includes('..'))) return false;
   if (value.startsWith('~') && !/^~(\/|$)/.test(value)) return false;
-  return !isSensitive(path.resolve(dir, expand(value)));
+  return !isSensitive(path.resolve(dir, expandHome(value)));
 }
 
 /** A build argument that names a path must stay inside the task's directories. */
@@ -433,7 +434,7 @@ function buildArgument(word: Word, dir: string, roots: readonly string[]): boole
   const value = optionValue(word.value);
   if (!/^[/~]/.test(value) && !value.split(/[/\\]/).includes('..')) return true;
   if (word.glob || (value.startsWith('~') && !/^~(\/|$)/.test(value))) return false;
-  return insideAny(path.resolve(dir, expand(value)), roots);
+  return insideAny(path.resolve(dir, expandHome(value)), roots);
 }
 
 /** The value of `--name=value` or `NAME=value`, or the word itself. */
@@ -458,19 +459,4 @@ function isSensitive(resolved: string): boolean {
     const sensitive = path.join(home, entry);
     return isInside(resolved, sensitive) || isInside(sensitive, resolved);
   });
-}
-
-function insideAny(resolved: string, roots: readonly string[]): boolean {
-  return roots.some((root) => isInside(resolved, path.resolve(root)));
-}
-
-function isInside(file: string, dir: string): boolean {
-  if (file === dir) return true;
-  const relative = path.relative(dir, file);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-}
-
-function expand(file: string): string {
-  if (file === '~') return os.homedir();
-  return file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file;
 }

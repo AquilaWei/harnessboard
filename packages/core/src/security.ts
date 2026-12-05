@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type {
   SecurityDecision,
@@ -17,6 +16,7 @@ import type { HarnessConfig } from './config.js';
 import type { BridgeTool } from './pm-tools.js';
 import { toolBridge } from './pm-tools.js';
 import { riskOf } from './risk.js';
+import { commandSegments, expandHome, insideAny, isInside, words } from './shell.js';
 
 /** One permission request, with what Security needs to judge it. */
 export interface SecurityRequest {
@@ -200,7 +200,7 @@ export class Security {
     const command = request.command?.trim();
     if (!command) return null;
     const entries = this.entries();
-    const segments = command.split(/&&|\|\||[;|\n]/).map(words);
+    const segments = commandSegments(command).map(words);
     const deny = entries.find(
       (e) => e.kind === 'deny' && segments.some((s) => startsWith(s, words(e.prefix))),
     );
@@ -514,7 +514,7 @@ export function floorRisk(
   const touches = (file: string) =>
     guarded.some((g) => {
       const resolved = path.resolve(cwd, expandHome(file));
-      return resolved === g || resolved.startsWith(g + path.sep) || resolved.startsWith(g + '-');
+      return isInside(resolved, g) || resolved.startsWith(g + '-');
     });
   const file = input.file_path ?? input.notebook_path;
   if (typeof file === 'string' && toolName !== 'Read' && touches(file))
@@ -528,7 +528,7 @@ export function floorRisk(
   if (!named) return null;
   const readOnly =
     !/>/.test(command) &&
-    command.split(/&&|\|\||[;|\n]/).every((segment) => READ_ONLY.has(words(segment)[0] ?? ''));
+    commandSegments(command).every((segment) => READ_ONLY.has(words(segment)[0] ?? ''));
   return readOnly ? null : "changes Harnessboard's own data";
 }
 
@@ -547,10 +547,6 @@ function describe(pending: Pending): Record<string, unknown> {
   };
 }
 
-function words(text: string): string[] {
-  return text.trim().split(/\s+/).filter(Boolean);
-}
-
 function startsWith(command: string[], prefix: string[]): boolean {
   return prefix.length > 0 && prefix.every((word, i) => command[i] === word);
 }
@@ -563,23 +559,13 @@ function safePrefix(prefix: string): boolean {
 /** True for a plain command whose words name no path outside `roots` (resolved from `cwd`). */
 function plainInside(command: string, cwd: string, roots: string[]): boolean {
   if (SHELL_OPERATORS.test(command) || /['"]/.test(command)) return false;
-  if (!roots.some((root) => inside(path.resolve(cwd), root))) return false;
+  if (!insideAny(path.resolve(cwd), roots)) return false;
   return words(command).every(localWord);
 }
 
 function localWord(word: string): boolean {
   const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : word;
   return !path.isAbsolute(value) && !value.startsWith('~') && !value.split(/[\\/]/).includes('..');
-}
-
-function inside(dir: string, root: string): boolean {
-  const relative = path.relative(path.resolve(root), dir);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-function expandHome(file: string): string {
-  if (file === '~') return os.homedir();
-  return file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file;
 }
 
 function text(value: unknown, field: string): string {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import os from 'node:os';
 import path from 'node:path';
+import { commandSegments, expandHome, isInside, words } from './shell.js';
 
 /** Directories no agent has any business changing; a write below one of them is dangerous. */
 const SYSTEM_DIRS = [
@@ -68,8 +69,8 @@ export function riskOf(toolName: string, input: unknown, worktree: string): stri
   for (const [pattern, reason] of DANGEROUS_COMMANDS) {
     if (pattern.test(command)) return reason;
   }
-  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
-    const reason = segmentRisk(segment.trim().split(/\s+/), worktree);
+  for (const segment of commandSegments(command)) {
+    const reason = segmentRisk(words(segment), worktree);
     if (reason) return reason;
   }
   for (const match of command.matchAll(/(?:^|[^<>&\d])>>?\s*([^\s;&|]+)/g)) {
@@ -135,15 +136,6 @@ function comparable(resolved: string): string {
     .replace(/\\/g, '/')
     .replace(/^[a-z]:/i, '')
     .toLowerCase();
-}
-
-function isInside(file: string, dir: string): boolean {
-  return file === dir || file.startsWith(`${dir}${path.sep}`);
-}
-
-function expandHome(file: string): string {
-  if (file === '~') return os.homedir();
-  return file.startsWith('~/') ? path.join(os.homedir(), file.slice(2)) : file;
 }
 
 /** True when `file` (relative to `worktree` unless absolute; `~` is home) lies outside it. */
