@@ -556,6 +556,7 @@ export const en = {
     custom: 'Set the context budget myself',
     taskCompact: 'Compact at % (0 disables)',
     pmCompact: 'PM compacts at % (0 disables)',
+    compactTokens: '≈ {{tokens}} tokens in the latest session',
     contextSave: 'Save context budget',
     contextUpdateHint:
       'Applies to the next conversation turn. The current turn keeps its original budget.',
@@ -1179,6 +1180,7 @@ export const zhTW: typeof en = {
     soft: '收尾門檻 %',
     taskCompact: '壓縮門檻 %（0 停用）',
     pmCompact: 'PM 壓縮門檻 %（0 停用）',
+    compactTokens: '以最近一個 session 計約 {{tokens}} token',
     contextSave: '儲存 context 門檻',
     contextUpdateHint: '下次對話或執行輪次生效；目前正在執行的一輪沿用原設定。',
     hard: '上限 %',

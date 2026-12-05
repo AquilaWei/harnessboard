@@ -32,6 +32,12 @@ Emergency context handoffs and unavailable conversations can still require a fre
 `pmCompactPct` (0–89; `0` disables it); without it the PM uses `compactPct`. The PM is
 only cut off at 90 %, so its level may lie above the task's hard limit. Change it at any
 time in the task's Details tab; it applies from the PM's next turn.
+Details also shows what each level means in tokens, using the window of the task's latest
+session (30 % of a 1M window is about 300k tokens).
+
+A Claude Code PM gets its standing instructions as a system prompt, which compaction keeps,
+so they are not sent again in its messages. Other PMs get them in the first message of each
+conversation.
 
 ## Token spike protection
 

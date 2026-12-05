@@ -80,3 +80,24 @@ it('saves the PM compact threshold for a PM task', async () => {
     await act(async () => root.unmount());
   }
 });
+
+it('shows what the compact threshold means in tokens', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const task = {
+    id: 24,
+    status: 'running',
+    contextPolicy: { size: 'small', compactPct: 30 },
+    context: { tokens: 0, window: 1_000_000, pct: 0, compactPct: 30, softPct: 30, hardPct: 50 },
+  } as TaskDetail;
+  try {
+    await act(async () =>
+      root.render(<TaskContextEditor task={task} onSaved={vi.fn()} onError={vi.fn()} />),
+    );
+    expect(container.querySelectorAll('label')[2]!.textContent).toContain(
+      '≈ 300k tokens in the latest session',
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { pmThresholds, resolveThresholds, type TaskDetail } from '@harnessboard/shared';
 import { api } from '../api';
+import { formatTokens } from '../live';
 
 /** Saves the task budget without restarting its workflow or discarding its conversation. */
 export function TaskContextEditor({
@@ -20,6 +21,14 @@ export function TaskContextEditor({
   const [compact, setCompact] = useState(30);
   const [pmCompact, setPmCompact] = useState(30);
   const [saving, setSaving] = useState(false);
+  // What a percentage means in tokens, from the window of the task's latest session.
+  const contextWindow = task.context?.window ?? null;
+  const tokens = (pct: number) =>
+    contextWindow && pct > 0 ? (
+      <small className="hint">
+        {t('form.compactTokens', { tokens: formatTokens((contextWindow * pct) / 100) })}
+      </small>
+    ) : null;
   useEffect(() => {
     const value = resolveThresholds(task.contextPolicy);
     setSoft(value.softPct);
@@ -80,6 +89,7 @@ export function TaskContextEditor({
           value={compact}
           onChange={(e) => setCompact(e.target.valueAsNumber)}
         />
+        {tokens(compact)}
       </label>
       <label>
         {t('form.pmCompact')}
@@ -91,6 +101,7 @@ export function TaskContextEditor({
           value={pmCompact}
           onChange={(e) => setPmCompact(e.target.valueAsNumber)}
         />
+        {tokens(pmCompact)}
       </label>
       <p>{t('form.contextUpdateHint')}</p>
       <button type="submit" disabled={saving}>
