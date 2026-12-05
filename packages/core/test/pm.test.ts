@@ -1131,7 +1131,7 @@ it('exposes live provider quota and blocking state to PM dispatch decisions', as
   expect(refreshed).toEqual([expect.objectContaining({ quota: null })]);
 });
 
-it('gives a Claude Code PM its standing guidance as a system prompt', async () => {
+it('gives the PM its standing guidance as a system prompt', async () => {
   let system: string | undefined;
   host.run = async (_task, plan) => {
     system = plan.systemPrompt;
@@ -1142,7 +1142,7 @@ it('gives a Claude Code PM its standing guidance as a system prompt', async () =
   expect(system).toContain('Optimize total delivery tokens');
 });
 
-it('leaves the standing guidance out of a Claude Code PM message', async () => {
+it('leaves the standing guidance out of a PM message', async () => {
   let prompt = '';
   host.run = async (_task, plan) => {
     prompt = plan.prompt;
@@ -1151,18 +1151,6 @@ it('leaves the standing guidance out of a Claude Code PM message', async () => {
   };
   await engine.run();
   expect(prompt).not.toContain('Optimize total delivery tokens');
-});
-
-it('sends the standing guidance in the first message of a PM without a system prompt', async () => {
-  host.config.agents.claude = { provider: 'codex', command: 'codex', model: null };
-  let prompt = '';
-  host.run = async (_task, plan) => {
-    prompt = plan.prompt;
-    controller.abort();
-    return outcome;
-  };
-  await engine.run();
-  expect(prompt).toContain('Optimize total delivery tokens');
 });
 
 it('refreshes capacity on each PM turn', async () => {

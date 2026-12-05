@@ -18,8 +18,8 @@ export interface SessionSpec {
   /** The session uses only its MCP tools, without the CLI's built-in tools. */
   toolsOnly?: boolean;
   /**
-   * Standing instructions appended to the CLI's system prompt on every run, so compaction
-   * never drops them and they need not be resent. Only Claude Code takes one.
+   * Standing instructions given on every run (Claude Code: appended system prompt; Codex:
+   * developer instructions), so compaction never drops them and messages need not resend them.
    */
   systemPrompt?: string;
   managedWorker?: boolean;

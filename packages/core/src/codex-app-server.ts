@@ -43,6 +43,7 @@ export function codexConnection(spec: SessionSpec, write: (data: string) => void
         method: spec.resume ? 'thread/resume' : 'thread/start',
         params: {
           ...policy,
+          ...(spec.systemPrompt ? { developerInstructions: spec.systemPrompt } : {}),
           ...(spec.mcpServers
             ? {
                 config: {

@@ -137,17 +137,12 @@ const PM_BRIEF = [
   'If work failed or stopped, inspect preserved changes and continue or reassign within the approved scope. Do not claim inactive workers are running. Never ask for approval again unless scope changed.',
 ];
 
-/** The brief's longer rules, sent as task context to a PM without a system prompt. */
-const STANDING_CONTEXT = {
-  coordinationRules: PM_COORDINATION,
-  delegationPlanning: DELEGATION_PLANNING,
-  projectSetup: PROJECT_SETUP,
-};
-
-/** Everything a Claude Code PM gets once per process instead of in its messages. */
+/** Everything a PM gets as standing instructions on every run instead of in its messages. */
 const PM_SYSTEM_PROMPT = [
   ...PM_BRIEF,
-  ...Object.entries(STANDING_CONTEXT).map(([key, text]) => `${key}:\n${text}`),
+  `coordinationRules:\n${PM_COORDINATION}`,
+  `delegationPlanning:\n${DELEGATION_PLANNING}`,
+  `projectSetup:\n${PROJECT_SETUP}`,
 ].join('\n\n');
 
 const active = (w: PmWork) =>
@@ -1875,14 +1870,10 @@ export class PmWorkflow {
     // new conversation would refill it at once (live state is sent separately below).
     const since = before?.id ?? this.seenUntil();
     const guidelines = readGuidelines(this.host.config.reviewGuidelines);
-    // Claude Code keeps a system prompt out of compaction, so the brief is never resent.
-    const system = this.host.config.agents[pm.agentId]?.provider === 'claude-code';
     const context = {
       goal: this.task.prompt,
       acceptance: this.latest.acceptance,
       workers: pm.workers,
-      // A system prompt carries the standing brief; otherwise the first message does.
-      ...(system ? {} : STANDING_CONTEXT),
       ...Object.fromEntries(guidelines.map((g) => [`rule:${g.file}`, g.text])),
     };
     const hash = createHash('sha256').update(JSON.stringify(context)).digest('hex');
@@ -1939,7 +1930,6 @@ export class PmWorkflow {
       .filter((event) => event.id > since)
       .map((event) => event.data);
     const prompt = [
-      ...(!known && !system ? PM_BRIEF : []),
       ...(known ? ['Continue as PM. Only changes since your previous turn follow.'] : []),
       ...(handoff
         ? [
@@ -1995,7 +1985,8 @@ export class PmWorkflow {
         access: 'readOnly',
         resume,
         prompt,
-        ...(system ? { systemPrompt: PM_SYSTEM_PROMPT } : {}),
+        // Standing instructions, which compaction keeps, so messages never resend them.
+        systemPrompt: PM_SYSTEM_PROMPT,
         model: pm.model,
         effort: pm.effort,
         mcpServers: { harnessboard: server },

@@ -58,6 +58,16 @@ describe('Codex approval transport', () => {
     });
   });
 
+  it('starts the thread with the standing instructions as developer instructions', () => {
+    const { messages } = connect({ systemPrompt: 'Be the PM.' });
+    expect(messages[2]!.params).toMatchObject({ developerInstructions: 'Be the PM.' });
+  });
+
+  it('resumes the thread with the standing instructions as developer instructions', () => {
+    const { messages } = connect({ systemPrompt: 'Be the PM.', resume: true, sessionId: 'thread' });
+    expect(messages[2]!.params).toMatchObject({ developerInstructions: 'Be the PM.' });
+  });
+
   it('restricts review writes to scratch and gives the source path explicitly', () => {
     const { messages } = connect({
       cwd: '/scratch',
