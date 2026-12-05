@@ -78,7 +78,7 @@ import { isQuotaLimited, runSession } from './runner.js';
 import type { SessionOutcome } from './runner.js';
 import { dueForRetry, promotable, quotaBlocks, startable } from './scheduler.js';
 import { Store } from './store.js';
-import { Security, floorRisk } from './security.js';
+import { Security, floorRisk, sumTokens } from './security.js';
 import type { SecurityAnswer, SecurityRun, SecurityRunResult } from './security.js';
 import { routineCommand } from './command-class.js';
 import { approvalInput, matchingApproval, reusableApproval } from './task-approval.js';
@@ -2170,6 +2170,7 @@ export class Harness {
       agentSessionId,
       contextTokens,
       contextWindow: outcome.contextWindow ?? this.contextWindow(run.agentId),
+      usage: outcome.usage ? sumTokens(outcome.usage) : null,
     };
   }
 

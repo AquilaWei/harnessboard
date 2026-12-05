@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentInfo, SecuritySettings, SecurityView } from '@harnessboard/shared';
 import { api } from '../api';
+import { formatTokens } from '../live';
 import { ModelPicker } from './ModelPicker';
 
 interface Props {
@@ -111,7 +112,16 @@ export function SecurityPanel({ value, agents, onChange, onError }: Props) {
             )}
           </details>
           <p className="hint">
-            {t('security.stats', { batches: view.batches, handoffs: view.handoffs.length })}
+            {t('security.stats', {
+              batches: view.batches,
+              handoffs: view.handoffs.length,
+              tokens: formatTokens(
+                view.tokens.input +
+                  view.tokens.output +
+                  view.tokens.cacheRead +
+                  view.tokens.cacheWrite,
+              ),
+            })}
           </p>
         </>
       )}

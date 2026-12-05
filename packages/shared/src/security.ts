@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { TokenCounts } from './usage.js';
 
 /** What Security answers for one permission request. */
 export type SecurityVerdict = 'allow' | 'deny' | 'ask_user';
@@ -61,6 +62,8 @@ export interface SecurityView {
   handoffs: SecurityHandoff[];
   /** Model calls Security has made since its data folder was created. */
   batches: number;
+  /** Tokens those calls used, summed over models. */
+  tokens: TokenCounts;
 }
 
 /** The built-in rules, as the board lists them. */

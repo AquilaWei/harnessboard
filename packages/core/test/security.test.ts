@@ -72,6 +72,7 @@ function build(): void {
         agentSessionId: run.resume ?? `conversation-${runs.length}`,
         contextTokens: 1_000,
         contextWindow: 200_000,
+        usage: null,
         ...result,
       };
     },
@@ -303,6 +304,36 @@ it('removes an entry it added', async () => {
   };
   await security.review(request());
   expect(security.entries()).toEqual([]);
+});
+
+const usage = (input: number) => ({ input, output: 10, cacheRead: 0, cacheWrite: 0 });
+
+it('counts the tokens of its first turn', async () => {
+  result = { usage: usage(100) };
+  await security.review(request());
+  expect(security.view().tokens).toEqual({ input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
+});
+
+it('counts only the growth of a continued conversation', async () => {
+  result = { usage: usage(100) };
+  await security.review(request());
+  result = { usage: usage(250) };
+  await security.review(request());
+  expect(security.view().tokens.input).toBe(250);
+});
+
+it('counts all of a new conversation after a handoff', async () => {
+  result = { usage: usage(100) };
+  await security.review(request());
+  turns[1] = async (call) => {
+    await call('write_handoff', { text: 'ok' });
+  };
+  result = { usage: usage(120) };
+  config.security = { agentId: 'claude', model: 'haiku', effort: null };
+  await security.settingsChanged();
+  result = { usage: usage(40) };
+  await security.review(request());
+  expect(security.view().tokens.input).toBe(160);
 });
 
 it('lists its built-in rules in the view', () => {

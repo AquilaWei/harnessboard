@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
       recent: [],
       handoffs: [],
       batches: 0,
+      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     }),
   ),
   agents: vi.fn(),
@@ -116,6 +117,13 @@ const submit = async () => {
 };
 
 describe('Settings: Security', () => {
+  it('shows the tokens Security used', async () => {
+    await open();
+    expect(container.querySelector('[aria-label="Security"]')!.textContent).toContain(
+      '0 model calls, 0 tokens',
+    );
+  });
+
   it('shows what Security learned', async () => {
     await open();
     expect(container.querySelector('[aria-label="Security"]')!.textContent).toContain(

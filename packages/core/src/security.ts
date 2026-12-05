@@ -11,6 +11,7 @@ import type {
   SecurityView,
 } from '@harnessboard/shared';
 import { SECURITY_FLOOR } from '@harnessboard/shared';
+import type { RunUsage, TokenCounts } from '@harnessboard/shared';
 import type { SessionMcpServer } from './agent.js';
 import type { HarnessConfig } from './config.js';
 import type { BridgeTool } from './pm-tools.js';
@@ -62,6 +63,8 @@ export interface SecurityRunResult {
   agentSessionId: string | null;
   contextTokens: number;
   contextWindow: number;
+  /** The conversation's usage so far, as the CLI reports it (cumulative), or `null`. */
+  usage: TokenCounts | null;
 }
 
 export interface SecurityHost {
@@ -82,6 +85,20 @@ interface SecurityState {
   pendingHandoff: string | null;
   handoffs: SecurityHandoff[];
   batches: number;
+  /** Tokens of all Security turns. */
+  tokens: TokenCounts;
+  /** The current conversation's cumulative usage at its last turn, to count only the growth. */
+  conversationUsage: TokenCounts | null;
+}
+
+const NO_TOKENS: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/** A run's usage summed over its models. */
+export function sumTokens(usage: RunUsage): TokenCounts {
+  const total = { ...NO_TOKENS };
+  for (const counts of Object.values(usage.models))
+    for (const key of Object.keys(NO_TOKENS) as (keyof TokenCounts)[]) total[key] += counts[key];
+  return total;
 }
 
 /** A batch that takes longer is treated as unanswered, so its requests go to the user. */
@@ -188,6 +205,7 @@ export class Security {
       recent: [...this.recent],
       handoffs: [...state.handoffs],
       batches: state.batches,
+      tokens: { ...state.tokens },
     };
   }
 
@@ -432,9 +450,11 @@ export class Security {
       handoffs.push({ ts: Date.now(), reason, from, file });
     }
     this.save({
-      ...state,
+      // Re-read: the handoff turn above counted its tokens.
+      ...this.state(),
       settings: null,
       agentSessionId: null,
+      conversationUsage: null,
       pendingHandoff: note,
       handoffs: handoffs.slice(-20),
     });
@@ -450,7 +470,7 @@ export class Security {
     const bridge = await toolBridge(this.dir, tools, async (name, input) => call(name, input));
     const timeout = AbortSignal.timeout(BATCH_TIMEOUT_MS);
     try {
-      return await this.host.run(
+      const result = await this.host.run(
         {
           agentId: settings.agentId!,
           model: settings.model,
@@ -462,9 +482,27 @@ export class Security {
         },
         AbortSignal.any([this.stopped.signal, timeout]),
       );
+      this.count(result.usage, resume);
+      return result;
     } finally {
       await bridge.close();
     }
+  }
+
+  /**
+   * Adds a turn's tokens to the total. The CLI reports the conversation's running total, so
+   * only its growth since the previous turn of the same conversation counts.
+   */
+  private count(usage: TokenCounts | null, resume: string | null): void {
+    if (!usage) return;
+    const state = this.state();
+    const before = resume ? (state.conversationUsage ?? NO_TOKENS) : NO_TOKENS;
+    const grown = (key: keyof TokenCounts) =>
+      // A counter that went down was reset (e.g. after compaction); all of it is new.
+      usage[key] >= before[key] ? usage[key] - before[key] : usage[key];
+    const tokens = { ...state.tokens };
+    for (const key of Object.keys(NO_TOKENS) as (keyof TokenCounts)[]) tokens[key] += grown(key);
+    this.save({ ...state, tokens, conversationUsage: usage });
   }
 
   private state(): SecurityState {
@@ -474,6 +512,8 @@ export class Security {
       pendingHandoff: null,
       handoffs: [],
       batches: 0,
+      tokens: { ...NO_TOKENS },
+      conversationUsage: null,
       ...readJson<Partial<SecurityState>>(this.file('state.json')),
     };
   }

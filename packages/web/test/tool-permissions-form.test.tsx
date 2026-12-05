@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
       recent: [],
       handoffs: [],
       batches: 0,
+      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     }),
   ),
   agents: vi.fn(),

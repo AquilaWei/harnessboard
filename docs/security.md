@@ -64,11 +64,13 @@ Handoff notes are kept as files.
 
 Everything is under `security/` in the data folder:
 
-| File                | What it holds                                                    |
-| ------------------- | ---------------------------------------------------------------- |
-| `list.json`         | The learned entries.                                             |
-| `decisions.jsonl`   | Every decision, with its source; the board shows the last ones.  |
-| `state.json`        | The current conversation, the model call count and the handoffs. |
-| `handoff-<time>.md` | The handoff notes.                                               |
+| File                | What it holds                                                             |
+| ------------------- | ------------------------------------------------------------------------- |
+| `list.json`         | The learned entries.                                                      |
+| `decisions.jsonl`   | Every decision, with its source; the board shows the last ones.           |
+| `state.json`        | The current conversation, the model calls, their tokens and the handoffs. |
+| `handoff-<time>.md` | The handoff notes.                                                        |
 
 Each task's history also records Security's decisions on its requests.
+
+Settings → Security shows how many model calls Security made and how many tokens they used.
