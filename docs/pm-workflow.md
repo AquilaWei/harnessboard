@@ -1,13 +1,10 @@
 # PM-led tasks
 
-New tasks use one PM conversation as the user-facing entry point. The PM agrees the
+Every task uses one PM conversation as the user-facing entry point. The PM agrees the
 scope and acceptance criteria with you, then delegates implementation and verification,
-judges permission requests, and reviews the architecture and functionality. Existing
-tasks keep their fixed-role workflow.
-
-PM tasks do not show the legacy Handoffs tab: delegation summaries and PM acceptance
-carry the results forward. Inspect individual worker results under Details. Historical
-role notes remain available on legacy tasks.
+judges permission requests, and reviews the architecture and functionality. Delegation
+summaries and PM acceptance carry the results forward; inspect individual worker results
+in the Agent team tab.
 
 ```mermaid
 flowchart LR
@@ -27,7 +24,7 @@ flowchart LR
 
 Choose a PM profile/model and the worker model pool in **New task**. The PM currently
 requires a local Claude Code or Codex profile. Workers can use any configured provider,
-including Gemini and Docker profiles. No additional model API credentials are introduced.
+including Docker profiles. No additional model API credentials are introduced.
 Under **Available workers**, enable a profile, choose a model from its platform menu,
 and click **Add model**. Repeat to allow multiple models; remove individual entries to
 narrow the pool. The profile default is initially included. Custom model IDs remain
@@ -175,7 +172,7 @@ unchanged. Settings: `pmCoalescing` in [configuration](configuration.md).
 PM and workers choose whether to delegate based on dependencies, elapsed time, context
 and token cost. Small tasks need no extra agents; tightly coupled edits should stay with
 one agent. There is no fixed two-worker limit. Local Claude Code and Codex workers can
-use the same managed delegation tools as the PM; Gemini and Docker transports currently
+use the same managed delegation tools as the PM; Docker transports currently
 remain leaf workers because they cannot reach this task-scoped MCP bridge. The `profiles`
 tool reports delegation support. Native CLI subagents remain disabled.
 
@@ -241,9 +238,8 @@ Other worker permission requests go to the PM,
 which can approve and persist the exact task operation, deny it with a reason, or use `forward_permission` when the
 impact or authorization is unclear. It cannot add permanent global rules through its
 permission tool. User decisions and PM decisions are separately attributed in history.
-Platform and operating-system restrictions still apply. Gemini currently cannot pause for
-interactive approvals, so refused operations must be resolved by an alternative worker
-or a user decision; the harness never silently enables unrestricted mode.
+Platform and operating-system restrictions still apply; the harness never silently
+enables unrestricted mode.
 
 Stopping a task stops its children and invalidates pending permissions. After a restart,
 interrupted children are marked stopped and shown to the PM rather than dispatched again.
@@ -299,29 +295,16 @@ full-width details. Back preserves the tree's branch state and scroll position. 
 survives rotation. Controls support touch and keyboard; status also has text labels.
 Agent details are read-only: send instructions and opinions through the PM Chat.
 
-## Legacy tasks and validation
+## Tasks from older versions and validation
 
-Existing records migrate to `workflow: legacy` without changing their role assignments,
-files or events. `hb add --legacy` and `hb loop` retain the old workflow. To convert an
-idle legacy task, use Details or:
-
-```bash
-hb pm 1 --convert --config '{"agentId":"claude","model":null,"effort":null,"workers":[{"agentId":"claude","models":[null]}]}'
-```
-
-Stop active sessions and resolve pending permissions first. Conversion preserves history
-and approved criteria; draft criteria are not automatically approved. Legacy Loop tasks
-become PM tasks without replaying their feature-by-feature workflow.
+Tasks of the retired kanban and Loop workflows no longer load or run, and cannot be
+converted. A notice above the board, and `hb legacy`, list them; confirming deletes them
+with their worktrees after the database is backed up to `backups/` in the data folder.
 
 Automated tests cover the tool transport, approval, dispatch, worker reuse, permissions,
 cancellation, concurrency, restart and migration using scripted agents. Live Claude Code
 and Codex model turns, managed nested delegation on live providers and desktop/phone interaction remain separate
 acceptance checks. No local installer is built by this change.
-
-To compare consumption, run identical tasks with the same models and criteria using
-`hb add --legacy` and `hb add`, then compare `hb show` usage, cache reads/writes, run count,
-elapsed time and correctness. Prompt-size regression tests demonstrate omitted repeated
-context; they are not a measurement of real token savings. No saving percentage is assumed.
 
 ## Manual acceptance
 

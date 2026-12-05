@@ -4,39 +4,30 @@ import type { TimelineEntry } from '@harnessboard/shared';
 import { formatTokens } from '../live';
 import { Markdown } from './Markdown';
 
-/**
- * The task's history as steps, so the harness's decisions are visible: who worked, when
- * context ran out, what verification and review said.
- */
 const ROLE_ICONS = {
   pm: '📋',
   secretary: '📎',
   worker: '🛠',
-  spec: '📝',
-  designer: '🎨',
-  implementer: '🛠',
-  tester: '🧪',
-  reviewer: '🔍',
 } as const;
 
+/**
+ * The task's history as steps, so the harness's decisions are visible: who worked, when
+ * context ran out, what was agreed and merged.
+ */
 export function Timeline({ entries }: { entries: TimelineEntry[] | null }) {
   const { t } = useTranslation();
   if (!entries) return null;
   if (entries.length === 0) return <p className="empty">{t('timeline.empty')}</p>;
-  // With plan approval the first snapshot is the approved plan, shown by its own step.
-  let seenFeatures = entries.some((e) => e.kind === 'plan_approved');
   return (
     <ol className="timeline">
-      {entries.map((entry, i) => {
-        const first = entry.kind === 'features' && !seenFeatures;
-        if (entry.kind === 'features') seenFeatures = true;
-        return <Step key={i} entry={entry} firstFeatures={first} />;
-      })}
+      {entries.map((entry, i) => (
+        <Step key={i} entry={entry} />
+      ))}
     </ol>
   );
 }
 
-function Step({ entry, firstFeatures }: { entry: TimelineEntry; firstFeatures: boolean }) {
+function Step({ entry }: { entry: TimelineEntry }) {
   const { t, i18n } = useTranslation();
   const time = new Date(entry.ts).toLocaleTimeString(i18n.language, {
     hour: '2-digit',
@@ -58,123 +49,6 @@ function Step({ entry, firstFeatures }: { entry: TimelineEntry; firstFeatures: b
             <details>
               <summary>{t('timeline.reply')}</summary>
               <Markdown className="reply" text={entry.summary} />
-            </details>
-          )}
-        </li>
-      );
-    }
-    case 'features': {
-      const { features, verify, verifiedPassing } = entry.snapshot;
-      if (firstFeatures && !verify) {
-        return (
-          <li className="step">
-            <StepHead
-              icon="🗂"
-              title={t('timeline.planned', { total: features.length })}
-              meta={time}
-            />
-          </li>
-        );
-      }
-      if (!verify) return null;
-      const code = verify.timedOut ? t('loop.timedOut') : String(verify.exitCode);
-      return (
-        <li className={`step ${verify.ok ? 'step-good' : 'step-bad'}`}>
-          <StepHead
-            icon={verify.ok ? '✓' : '✗'}
-            title={
-              verify.ok
-                ? t('timeline.verifyPassed', { verified: verifiedPassing, total: features.length })
-                : t('timeline.verifyFailed', { code })
-            }
-            meta={`${verify.command} · ${time}`}
-          />
-          {!verify.ok && verify.output && (
-            <details open>
-              <summary>{t('timeline.output')}</summary>
-              <pre className="reply">{verify.output}</pre>
-            </details>
-          )}
-        </li>
-      );
-    }
-    case 'review_request':
-      return (
-        <li className="step">
-          <StepHead
-            icon="→"
-            title={t('timeline.reviewRequested', { round: entry.request.round })}
-            meta={time}
-          />
-        </li>
-      );
-    case 'review': {
-      const r = entry.review;
-      const key =
-        r.verdict === 'approve' ? 'approved' : r.verdict === 'changes' ? 'changes' : 'noVerdict';
-      return (
-        <li className={`step ${r.verdict === 'approve' ? 'step-good' : 'step-bad'}`}>
-          <StepHead
-            icon={r.verdict === 'approve' ? '✓' : '!'}
-            title={t(`timeline.${key}`, { agent: r.agentId, round: r.round })}
-            meta={time}
-          />
-          {r.findings && (
-            <details open={r.verdict !== 'approve'}>
-              <summary>{t('timeline.reply')}</summary>
-              <Markdown className="reply" text={r.findings} />
-            </details>
-          )}
-        </li>
-      );
-    }
-    case 'test_report': {
-      const r = entry.report;
-      const key =
-        r.verdict === 'pass'
-          ? 'testsPassed'
-          : r.verdict === 'fail'
-            ? 'testsFailed'
-            : 'noTestVerdict';
-      return (
-        <li className={`step ${r.verdict === 'pass' ? 'step-good' : 'step-bad'}`}>
-          <StepHead
-            icon={r.verdict === 'pass' ? '✓' : '!'}
-            title={t(`timeline.${key}`, { agent: r.agentId, round: r.round })}
-            meta={time}
-          />
-          {r.findings && (
-            <details open={r.verdict !== 'pass'}>
-              <summary>{t('timeline.reply')}</summary>
-              <Markdown className="reply" text={r.findings} />
-            </details>
-          )}
-        </li>
-      );
-    }
-    case 'spec_written':
-      return (
-        <li className="step step-good">
-          <StepHead
-            icon="📝"
-            title={t('timeline.specWritten', { path: entry.spec.path })}
-            meta={time}
-          />
-        </li>
-      );
-    case 'plan': {
-      const p = entry.proposal;
-      return (
-        <li className="step">
-          <StepHead
-            icon="🗂"
-            title={t('timeline.plan', { total: p.features.length, questions: p.questions.length })}
-            meta={time}
-          />
-          {p.reply && (
-            <details>
-              <summary>{t('timeline.reply')}</summary>
-              <Markdown className="reply" text={p.reply} />
             </details>
           )}
         </li>
@@ -219,30 +93,6 @@ function Step({ entry, firstFeatures }: { entry: TimelineEntry; firstFeatures: b
             icon="⇢"
             title={t('timeline.merged', { base: entry.merge.base })}
             meta={`${entry.merge.commit.slice(0, 8)} · ${time}`}
-          />
-        </li>
-      );
-    case 'chat_message':
-      return (
-        <li className="step step-user">
-          <StepHead icon="💬" title={t('timeline.chat')} meta={time} />
-          <div className="reply">{entry.message.text}</div>
-        </li>
-      );
-    case 'plan_feedback':
-      return (
-        <li className="step step-user">
-          <StepHead icon="💬" title={t('timeline.planFeedback')} meta={time} />
-          <Markdown className="reply" text={entry.message} />
-        </li>
-      );
-    case 'plan_approved':
-      return (
-        <li className="step step-good">
-          <StepHead
-            icon="✓"
-            title={t('timeline.planApproved', { total: entry.approval.features.length })}
-            meta={`${entry.approval.verifyCommand} · ${time}`}
           />
         </li>
       );

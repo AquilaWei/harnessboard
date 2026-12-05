@@ -17,7 +17,7 @@ flowchart LR
 
 - **一個 PM** 協調工作、權限與審查；獨立執行者可使用各自的分支。
 - **本機看板** 顯示進度、問題、用量與結果，由你審查並決定是否合併。
-- **代理程式：** Claude Code 與 Codex 可擔任 PM；Gemini 與 Docker 設定可執行任務。詳見[設定](docs/configuration.md)與 [PM 流程](docs/pm-workflow.md)。
+- **代理程式：** Claude Code 與 Codex 可擔任 PM 和 worker；Docker 設定可執行任務。詳見[設定](docs/configuration.md)與 [PM 流程](docs/pm-workflow.md)。
 
 ## 快速開始
 
@@ -53,12 +53,12 @@ hb add "Add a Usage section to README.md" --criteria "- README.md has a Usage se
 hb ls
 ```
 
-在看板開啟任務，追蹤 PM 對話並核准規格。完成後用 `hb diff <id>` 檢查差異，再用 `hb merge <id>` 合併。詳見 [CLI 參考](docs/cli.md)與[工作流程](docs/workflow.md)。
+在看板開啟任務，追蹤 PM 對話並核准規格。完成後用 `hb diff <id>` 檢查差異，再用 `hb merge <id>` 合併。詳見 [CLI 參考](docs/cli.md)與 [PM 流程](docs/pm-workflow.md)。
 
 ## 延伸閱讀
 
 - [設定、代理程式與權限](docs/configuration.md) · [PM 流程](docs/pm-workflow.md) · [網頁看板](docs/web-board.md)
-- [桌面程式](docs/desktop-app.md) · [手機與 Android](docs/phone-access.md) · [Loop 模式](docs/loop-mode.md)
+- [桌面程式](docs/desktop-app.md) · [手機與 Android](docs/phone-access.md)
 - [開發與測試](docs/development.md) · [參與貢獻](CONTRIBUTING.md) · [架構](docs/architecture.md) · [變更紀錄](CHANGELOG.md)
 
 ## 授權

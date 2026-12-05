@@ -30,7 +30,7 @@ export function PmFields({ agents, value, onChange }: Props) {
           }
         >
           {agents
-            .filter((a) => a.profile.provider !== 'gemini' && a.profile.sandbox !== 'docker')
+            .filter((a) => a.profile.sandbox !== 'docker')
             .map((a) => (
               <option key={a.id} value={a.id} disabled={!a.ok}>
                 {a.id} · {a.profile.provider}

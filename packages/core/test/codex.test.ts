@@ -20,7 +20,6 @@ const spec: SessionSpec = {
   effort: null,
   access: 'edit',
   allowedTools: [],
-  skipPermissions: false,
   askPermission: false,
 };
 
@@ -154,17 +153,10 @@ describe('CodexAdapter.buildArgs', () => {
     ]);
   });
 
-  it('runs reviewers in the read-only sandbox', () => {
-    expect(adapter.buildArgs({ ...spec, access: 'readOnly', skipPermissions: true })).toContain(
+  it('runs a read-only session in the read-only sandbox', () => {
+    expect(adapter.buildArgs({ ...spec, access: 'readOnly' })).toContain(
       'sandbox_mode="read-only"',
     );
-  });
-
-  it('turns the sandbox off only for an edit session that skips permissions', () => {
-    const args = adapter.buildArgs({ ...spec, skipPermissions: true });
-    expect(args).toContain('sandbox_mode="danger-full-access"');
-    expect(args).toContain('approval_policy="never"');
-    expect(args).not.toContain('sandbox_mode="workspace-write"');
   });
 
   it('throws when asked to resume without a thread id', () => {

@@ -6,7 +6,6 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
-  AgentEvent,
   PmAcceptance,
   PmConfig,
   PmQuestion,
@@ -26,7 +25,7 @@ import {
   pmThresholds,
 } from '@harnessboard/shared';
 import type { HarnessConfig } from './config.js';
-import type { SessionPlan } from './workflow.js';
+import type { SessionPlan } from './session-plan.js';
 import type { SessionOutcome } from './runner.js';
 import type { Store } from './store.js';
 import type { SessionMcpServer } from './agent.js';
@@ -49,7 +48,7 @@ import {
   startMerge,
   spanPaths,
 } from './worktree.js';
-import { runVerify } from './loop.js';
+import { runVerify } from './verify.js';
 import { pmTools } from './pm-tools.js';
 import { assertTaskRepository, dirtyFingerprint, validBaseline } from './workspace-check.js';
 import { dispatchCost } from './dispatch-cost.js';
@@ -78,21 +77,6 @@ interface WorkerObservation {
   timing: WatchdogTiming | null;
 }
 
-export interface PmSessionPlan extends SessionPlan {
-  pmModel: string | null;
-  pmEffort: string | null;
-  mcpServers?: Record<string, SessionMcpServer>;
-  toolsOnly?: boolean;
-  /** Skip the compaction after this turn (a handoff turn retires the conversation anyway). */
-  noCompact?: boolean;
-  /** Every transport event of this session, for the watchdog. Not persisted. */
-  onEvent?: (event: AgentEvent) => void;
-  /** The agent started (`true`) or stopped waiting for a permission answer. */
-  onPermission?: (waiting: boolean) => void;
-  /** Secretary batches run outside the repository to avoid project auto-loaded context. */
-  cwd?: string;
-}
-
 export interface PmHost {
   /** The server-owned queue; absent in hosts without optional local helpers. */
   localAi?: LocalAiService;
@@ -100,7 +84,7 @@ export interface PmHost {
   config: HarnessConfig;
   run(
     task: Task,
-    plan: PmSessionPlan,
+    plan: SessionPlan,
     sessionId: string,
     signal: AbortSignal,
   ): Promise<SessionOutcome>;
@@ -203,7 +187,7 @@ export function validatePm(config: HarnessConfig, value: PmConfig): void {
       `Invalid cost-first dispatch policy (worker limit must be 1–${MAX_PM_WORKERS})`,
     );
   const profile = config.agents[value.agentId]!;
-  if (profile.provider === 'gemini' || profile.sandbox === 'docker')
+  if (profile.sandbox === 'docker')
     throw new Error(
       'PM currently requires a local Claude Code or Codex profile; Gemini and Docker profiles remain available as workers',
     );
@@ -695,7 +679,7 @@ export class PmWorkflow {
         activeWork: works.filter(active).length,
         dispatchedWork: works.length,
         native: false,
-        delegation: profile.provider !== 'gemini' && profile.sandbox !== 'docker',
+        delegation: profile.sandbox !== 'docker',
         execution: 'managed',
       };
     });
@@ -1144,8 +1128,8 @@ export class PmWorkflow {
           access: 'edit',
           cwd,
           resume: null,
-          pmModel: pm.model,
-          pmEffort: pm.effort,
+          model: pm.model,
+          effort: pm.effort,
           prompt: `Resolve this integration only. Reason: ${reason}. Worktree: ${cwd}. Allowed paths: ${JSON.stringify(work.writePaths)}. Preserve existing work. Resolve the pending merge, run ${command}, and commit using the repository rules. Do not delegate or change task scope. Report exact changes and verification.`,
         },
         sessionId,
@@ -1159,7 +1143,12 @@ export class PmWorkflow {
       if (violation) throw new Error(violation);
       if ((await porcelainStatus(cwd)) || existsSync(path.resolve(cwd, merging)))
         throw new Error('Integration repair must commit all changes and finish the merge');
-      const verification = await runVerify(command, cwd, this.signal, 300_000);
+      const verification = await runVerify(
+        command,
+        cwd,
+        this.signal,
+        this.host.config.verifyTimeoutMinutes * 60_000,
+      );
       report(verification.ok ? 'verified' : 'failed', verification);
       if (!verification.ok)
         throw new Error('Integration verification failed; parent was not changed');
@@ -1292,7 +1281,7 @@ export class PmWorkflow {
 
   private async worker(work: PmWork, message: string | null, signal: AbortSignal): Promise<void> {
     const profile = this.host.config.agents[work.agentId]!;
-    const canDelegate = profile.provider !== 'gemini' && profile.sandbox !== 'docker';
+    const canDelegate = profile.sandbox !== 'docker';
     const bridge = canDelegate
       ? await pmTools(
           this.host.config.dataDir,
@@ -1403,8 +1392,8 @@ export class PmWorkflow {
               cwd,
               resume,
               prompt: this.workerPrompt(work, resume, message, canDelegate),
-              pmModel: work.model,
-              pmEffort: work.effort,
+              model: work.model,
+              effort: work.effort,
               ...(bridge ? { mcpServers: { harnessboard: bridge.server } } : {}),
               onEvent: (event) => this.watchdog.event(workId, event),
               onPermission: (waiting) =>
@@ -1830,8 +1819,8 @@ export class PmWorkflow {
           access: 'readOnly',
           resume: previous,
           prompt: handoffPrompt(reason),
-          pmModel: pm.model,
-          pmEffort: pm.effort,
+          model: pm.model,
+          effort: pm.effort,
           mcpServers: { harnessboard: server },
           noCompact: true,
         },
@@ -2075,8 +2064,8 @@ export class PmWorkflow {
         access: 'readOnly',
         resume,
         prompt,
-        pmModel: pm.model,
-        pmEffort: pm.effort,
+        model: pm.model,
+        effort: pm.effort,
         mcpServers: { harnessboard: server },
       },
       this.pmSessionId,

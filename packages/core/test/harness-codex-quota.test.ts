@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '../src/config.js';
 import { Harness } from '../src/harness.js';
-import { createHistoricalTask, makeRepo, tempDir } from './helpers.js';
+import { createApprovedTask, makeRepo, tempDir } from './helpers.js';
 
 const FAKE_CODEX = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 const IN_AN_HOUR_SEC = Math.floor(Date.now() / 1000) + 3600;
@@ -58,10 +58,9 @@ function codexUsage(usedPercent: number, resetsAtSec: number): void {
 }
 
 function createCodexTask(queue: boolean) {
-  return createHistoricalTask(harness, {
+  return createApprovedTask(harness, {
     prompt: 'Write a report and commit it',
     repo,
-    confirmPlan: false,
     implementer: 'codex',
     queue,
   });
@@ -78,21 +77,27 @@ describe('a restart while Codex is nearly used up', () => {
   });
 });
 
-describe('a Codex session that hits the usage limit', () => {
-  it('waits until the reset time Codex recorded', async () => {
+describe('a Codex PM that hits the usage limit', () => {
+  it('waits for quota', async () => {
     codexUsage(80, IN_AN_HOUR_SEC);
     const task = await createCodexTask(true);
     await harness.waitForIdle();
-    const stored = harness.store.getTask(task.id)!;
-    expect([stored.status, stored.resumeAt]).toEqual(['waiting_quota', IN_AN_HOUR_SEC * 1000]);
+    expect(harness.store.getTask(task.id)!.status).toBe('waiting_quota');
   });
 
-  it('waits the retry interval when the recorded reset has already passed', async () => {
+  it('holds Codex until the reset time Codex recorded', async () => {
+    codexUsage(80, IN_AN_HOUR_SEC);
+    await createCodexTask(true);
+    await harness.waitForIdle();
+    expect(harness.status().quotas['codex']?.resetsAt).toBe(IN_AN_HOUR_SEC * 1000);
+  });
+
+  it('holds Codex for the retry interval when the recorded reset has already passed', async () => {
     codexUsage(80, AN_HOUR_AGO_SEC);
     const before = Date.now();
-    const task = await createCodexTask(true);
+    await createCodexTask(true);
     await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)!.resumeAt).toBeGreaterThanOrEqual(before + 15 * 60_000);
+    expect(harness.status().quotas['codex']?.resetsAt).toBeGreaterThanOrEqual(before + 15 * 60_000);
   });
 });
 

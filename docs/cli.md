@@ -1,11 +1,9 @@
 # Command line (`hb`)
 
-New tasks automatically discuss their specification in Draft. Only explicit spec
-approval moves them to Pending, where normal quota and slot scheduling applies.
-Prefilled criteria are discussion input, not approval. This applies to the UI, CLI
-and API; `confirmPlan` and `queue` creation fields are deprecated and ignored.
-CLI `--no-discuss` and `--no-confirm-plan` are no longer supported; `--no-queue`
-is deprecated and does not prevent automatic discussion.
+Every task is run by a PM agent, which agrees on a specification with you, sends workers to
+do the work and reviews what they deliver. New tasks discuss their specification in Draft;
+only your explicit approval moves them to Pending, where normal quota and slot scheduling
+applies. Criteria given with `--criteria` are input to that discussion, not approval.
 
 Every `hb` command and flag, and how merging, working on the base branch and deleting behave.
 
@@ -13,17 +11,14 @@ Every `hb` command and flag, and how merging, working on the base branch and del
 
 | Command                                                                               | What it does                                                         |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `hb add <prompt> [--size small\|medium\|large] [--soft N --hard N] [--allow RULE...]` | Create a draft and automatically discuss its spec                    |
-| `hb loop <goal> [--verify <command>]` [same options as `add`]                         | Start a Loop task (see below)                                        |
-| `--criteria <text>` on `add`                                                          | Supply draft criteria for discussion and approval                    |
-| `--on-base` on `add` / `loop`                                                         | Work directly on the base branch, without a worktree (below)         |
-| `hb plan <id>` / `hb feedback <id> <text>` / `hb approve <id> [--verify <command>]`   | Review, discuss and approve criteria or plan                         |
-| `hb spec <id> <text>` / `hb reject <id>`                                              | Ask to change the spec after work started; reject a proposed change  |
-| `--reviewer <agent>` on `add` / `loop`                                                | Have another agent review each step (below)                          |
-| `--model <m>` / `--reviewer-model <m>` on `add` / `loop`; `hb models <id>`            | Choose models per task; show or change them                          |
-| `--effort <level>` / `--reviewer-effort <level>` on `add` / `loop`                    | Choose how deeply each role reasons (below)                          |
-| `--fallback <agent\|none>` on `add` / `loop`; `hb models <id> --fallback <agent>`     | Implement with another agent while the implementer is out of quota   |
-| `--fallback-model <m>` / `--fallback-effort <level>` on `add` / `loop` / `models`     | Choose the fallback's model and reasoning effort                     |
+| `hb add <prompt> [--size small\|medium\|large] [--soft N --hard N] [--allow RULE...]` | Create a draft and discuss its spec with the PM                      |
+| `--pm <profile>` / `--pm-model <m>` / `--pm-effort <level>` on `add`                  | Choose the PM's profile, model and reasoning effort                  |
+| `--worker <profile[:model]...>` on `add`                                              | Choose which agents and models the PM may send as workers            |
+| `--criteria <text>` / `--verify <command>` on `add`                                   | Draft criteria for the discussion; a command the PM verifies with    |
+| `--on-base` on `add`                                                                  | Work directly on the base branch, without a worktree (below)         |
+| `hb plan <id>` / `hb feedback <id> <text>` / `hb approve <id> [--criteria <text>]`    | Read, discuss and approve the proposed criteria                      |
+| `hb spec <id> <text>`                                                                 | Ask the PM to revise an approved spec; you approve the revision      |
+| `hb pm <id> [--config <json>]`                                                        | Show or change a stopped task's PM and workers                       |
 | `hb agents` / `hb agents --models <profile>`                                          | List agent profiles, and agent CLIs found without one / their models |
 | `hb ls` / `hb show <id>`                                                              | List tasks / show sessions, context, tokens, estimated cost and time |
 | `hb logs <id> [-f]`                                                                   | Print or follow the log                                              |
@@ -31,47 +26,29 @@ Every `hb` command and flag, and how merging, working on the base branch and del
 | `hb discuss <id> [-m <change>]`                                                       | Discuss a draft's spec; once approved it waits as pending            |
 | `hb pend <id>` / `hb draft <id>`                                                      | Line a task up for automatic start / take it back to draft           |
 | `hb move <id> [--before <id>]`                                                        | Reorder a task in Pending; without `--before`, put it last           |
-| `hb diff <id>` / `hb open <id>` / `hb done <id>`                                      | Review, take over interactively, finish                              |
-| `hb chat <id> <message>` / `hb chat <id> --cancel`                                    | Write to the task's agent; drop pending ones                         |
+| `hb diff <id>` / `hb open <id>` / `hb done <id>`                                      | Review, take over the PM conversation interactively, finish          |
+| `hb chat <id> <message>`                                                              | Write to the task's PM and print its reply                           |
 | `hb pricing refresh [--provider codex\|claude] [--yes]`                               | Update your Codex or Claude prices with local AI (below)             |
 | `hb commits <id>`                                                                     | List the commits on the task branch                                  |
 | `hb merge <id>`                                                                       | Merge a reviewed task into its base (below)                          |
 | `hb delete <id>`                                                                      | Delete a task that is not running (below)                            |
-| `hb allow <id> [--suggested] [--rule RULE...] [--global]` / `hb deny <id> [reason]`   | Answer a tool use the agent waits on                                 |
-| `--no-auto-approve` on `add` / `loop`; `hb auto <id> [on\|off]`; `hb global-tools`    | Ask more or less: see Permissions below                              |
-| `--preset git,node,...` on `add` / `loop`; `hb tools <id> [RULE...]`                  | Choose allowed tools; show or change them                            |
+| `hb legacy [--delete]`                                                                | List tasks of the retired kanban and Loop workflows, or delete them  |
+| `hb allow <id> [--suggested] [--rule RULE...] [--global]` / `hb deny <id> [reason]`   | Answer a tool use an agent waits on                                  |
+| `--preset git,node,...` on `add`; `hb tools <id> [RULE...]`; `hb global-tools`        | Choose allowed tools; show or change them                            |
 
-**Choosing models and reasoning effort.** Each role of a task (implementer, spec author,
-designer, tester, reviewer) has a model and a reasoning effort, the level of thinking the
-model spends on each answer. Left out, the profile's model and effort apply, and without those
-the CLI's own defaults.
-
-| Role        | Model on `add` / `loop` / `models` | Effort on `add` / `loop` / `models` |
-| ----------- | ---------------------------------- | ----------------------------------- |
-| Implementer | `--model <m>`                      | `--effort <level>`                  |
-| Spec author | `--spec-model <m>`                 | `--spec-effort <level>`             |
-| Designer    | `--designer-model <m>`             | `--designer-effort <level>`         |
-| Tester      | `--tester-model <m>`               | `--tester-effort <level>`           |
-| Reviewer    | `--reviewer-model <m>`             | `--reviewer-effort <level>`         |
-
-- **Which levels exist** depends on the model: `hb agents --models <profile>` prints each
-  model with an indented `efforts: low, medium, high, …` line of the ids the options take,
-  plus `(default medium)` when the CLI names its default. Claude Code and Codex take an
-  effort; Gemini CLI does not, so its models list none. The server refuses an id that is not
-  a single word.
-- **`hb models <id>`** prints each role with its profile, model and effort; an effort left
-  to the profile or CLI shows `(default effort)`. The spec author without its own profile is
-  shown as `(the implementer)` with the model and effort it runs with. Any of the options
-  above changes them; `default` clears a model or effort. Models and efforts can change while
-  the task runs and apply from its next session.
-- **Changing a role's model clears its effort** unless the same command sets one too, so a
-  level the new model does not offer is not kept by accident.
+**Choosing models and reasoning effort.** The PM's model and effort are set with `--pm-model`
+and `--pm-effort`; each worker entry may name a model (`--worker codex:<model>`). Left out, the
+profile's model and effort apply, and without those the CLI's own defaults.
+`hb agents --models <profile>` prints each model with an indented `efforts: low, medium, high, …`
+line of the ids the options take, plus `(default medium)` when the CLI names its default.
 
 ```bash
-hb add "Refactor the parser" --model opus --effort high --reviewer codex --reviewer-effort low
-hb models 12 --effort max          # the implementer thinks harder from the next session on
-hb models 12 --effort default      # back to the profile's or CLI's default
+hb add "Refactor the parser" --pm claude --pm-model opus --pm-effort high --worker codex claude:sonnet
 ```
+
+**Tasks from older versions.** Tasks created with the retired kanban workflow or Loop mode no
+longer load or run. `hb legacy` lists them; `hb legacy --delete` backs the database up into
+the data folder's `backups/`, then deletes them with their worktrees. The board offers the same.
 
 **Merging a task** (`hb merge`, or **Merge into main** in the task panel of a task in
 review) merges its branch into the branch it started from with a merge commit,
@@ -84,8 +61,8 @@ branch are removed.
   fast-forwarded to the merge, and git refuses if your local changes would be overwritten.
 - If the base branch changed the same lines in the meantime, nothing on it changes. The
   base is merged into the task's worktree instead, and the task's agent resolves the
-  conflicts and commits. The task comes back for review (by the reviewer too, if it has
-  one); merge again when you are happy with it.
+  conflicts and commits. The task comes back for review; merge again when you are happy
+  with it.
 - **Mark done without merging** keeps the old behaviour: the branch stays for you to merge.
 - Needs git 2.38 or later.
 

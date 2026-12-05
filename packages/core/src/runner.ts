@@ -10,7 +10,6 @@ import type {
 import type { AgentAdapter, PermissionReply, SessionSpec } from './agent.js';
 import { LiveUsage } from './live-usage.js';
 import { spawnLines } from './process.js';
-import { COMPACT_COMMAND, reportsDone, wrapUpPrompt } from './prompts.js';
 
 const STDERR_TAIL_LINES = 5;
 
@@ -336,3 +335,27 @@ export function isContextOverflow(text: string | null): boolean {
 export function isQuotaLimited(quota: QuotaInfo | null): boolean {
   return quota !== null && quota.status !== 'allowed' && quota.status !== 'allowed_warning';
 }
+
+/** Injected mid-turn when the soft context threshold is crossed. */
+export function wrapUpPrompt(pct: number): string {
+  return [
+    `[harness] Context usage has reached ${pct}% of the window, so this session will end soon.`,
+    'Finish the step you are on, then stop starting new work:',
+    '1. Commit your changes with a clear message (work in progress is fine).',
+    '2. Reply with a handoff note for the next session: what is done, what remains,',
+    '   and anything non-obvious you learned. Keep it under 300 words.',
+    `3. Make the first line of your reply exactly \`${STATUS_DONE}\` if the whole task is`,
+    `   finished, or \`${STATUS_CONTINUE}\` if work remains.`,
+  ].join('\n');
+}
+
+export const STATUS_DONE = 'STATUS: DONE';
+export const STATUS_CONTINUE = 'STATUS: CONTINUE';
+
+/** True when a wrap-up reply says the whole task is already finished. */
+export function reportsDone(reply: string): boolean {
+  return reply.trimStart().startsWith(STATUS_DONE);
+}
+
+/** Sent as a user message to compact the conversation; the CLI runs it as its own turn. */
+export const COMPACT_COMMAND = '/compact';

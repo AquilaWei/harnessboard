@@ -77,10 +77,7 @@ it('creates a PM task and waits for explicit specification approval', async () =
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec()]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
-  expect(harness.store.getTask(task.id)).toMatchObject({
-    workflow: 'pm',
-    status: 'awaiting_approval',
-  });
+  expect(harness.store.getTask(task.id)!.status).toBe('awaiting_approval');
   expect(pmQuestion(harness.store, task.id)?.kind).toBe('spec');
   expect(pmWork(harness.store, task.id)).toEqual([]);
 });
@@ -417,20 +414,18 @@ it('keeps a quota-waiting PM task waiting while its stopped worker is out of quo
     repoPath: repo,
     baseRef: 'main',
     workspace: 'base',
-    workflow: 'pm',
     pm: {
       agentId: 'codex',
       model: null,
       effort: null,
       workers: [{ agentId: 'claude', models: [null] }],
     },
-    mode: 'single',
     verifyCommand: null,
     acceptance: '- greeting works',
     confirmPlan: true,
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    permission: { allowedTools: [] },
+    agents: { implementer: 'claude' },
   });
   harness.store.updateTask(task.id, { status: 'waiting_quota' });
   harness.store.appendEvent(task.id, null, 'pm_work', {
@@ -506,13 +501,19 @@ it('routes ordinary follow-up questions to the PM without approving a specificat
 });
 
 it('rejects a PM profile that cannot provide a task-scoped tool bridge', async () => {
-  harness.config.agents.gemini = { provider: 'gemini', command: 'gemini', model: null };
+  harness.config.agents.boxed = {
+    provider: 'codex',
+    command: 'codex',
+    model: null,
+    sandbox: 'docker',
+    sandboxImage: 'agents:1',
+  };
   await expect(
     harness.createTask({
       prompt: 'x',
       repo,
       pm: {
-        agentId: 'gemini',
+        agentId: 'boxed',
         model: null,
         effort: null,
         workers: [{ agentId: 'claude', models: [null] }],

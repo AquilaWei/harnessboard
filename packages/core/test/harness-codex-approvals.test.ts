@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHistoricalTask } from './helpers.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -7,7 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '../src/config.js';
 import { Harness } from '../src/harness.js';
-import { makeRepo, tempDir } from './helpers.js';
+import {
+  FAKE_CLAUDE,
+  createApprovedTask,
+  makeRepo,
+  oneTurn,
+  pmAccept,
+  pmTool,
+  tempDir,
+  writeScenario,
+} from './helpers.js';
 
 const FAKE_CODEX = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 let harness: Harness;
@@ -17,13 +25,31 @@ let dir: string;
 beforeEach(() => {
   dir = tempDir('codex-approvals');
   repo = makeRepo();
-  vi.stubEnv('FAKE_CODEX_SCENARIO', path.join(dir, 'scenario.json'));
+  vi.stubEnv('FAKE_CODEX_SCENARIO', path.join(dir, 'codex-scenario.json'));
   vi.stubEnv('FAKE_CODEX_LOG', path.join(dir, 'runs.jsonl'));
+  // The Claude PM sends a Codex worker, then accepts its delivery (the secretary runs on Codex).
+  vi.stubEnv(
+    'FAKE_CLAUDE_SCENARIO',
+    writeScenario(dir, [
+      oneTurn(
+        'pm-thread',
+        pmTool('dispatch', {
+          agentId: 'codex',
+          goal: 'Write the report',
+          acceptance: 'Report committed',
+          scope: 'report',
+          access: 'edit',
+        }),
+        pmTool('wait'),
+      ),
+      oneTurn('pm-thread', pmAccept()),
+    ]),
+  );
   harness = Harness.open({
     ...defaultConfig({}),
     dataDir: path.join(dir, 'data'),
     agents: {
-      ...defaultConfig({}).agents,
+      claude: { provider: 'claude-code', command: FAKE_CLAUDE, model: null },
       codex: { provider: 'codex', command: FAKE_CODEX, model: null },
     },
   });
@@ -37,7 +63,7 @@ afterEach(async () => {
 
 function scenario(command: string, commit = false) {
   writeFileSync(
-    path.join(dir, 'scenario.json'),
+    path.join(dir, 'codex-scenario.json'),
     JSON.stringify({
       requests: [
         { id: 42, method: 'item/commandExecution/requestApproval', params: { command }, commit },
@@ -53,121 +79,55 @@ function runs() {
     .map((line) => JSON.parse(line));
 }
 
-function create(autoApprove = false) {
-  return createHistoricalTask(harness, {
+/** A queued task whose Claude PM may send Codex workers. */
+function create() {
+  return createApprovedTask(harness, {
     prompt: 'Write a report and commit it',
     repo,
-    confirmPlan: false,
-    implementer: 'codex',
-    skipPermissions: false,
-    autoApprove,
+    pm: {
+      agentId: 'claude',
+      model: null,
+      effort: null,
+      workers: [{ agentId: 'codex', models: [null] }],
+    },
     queue: true,
   });
 }
 
-describe('Codex app-server approvals in Harnessboard', () => {
-  it('keeps the same thread without compaction when current context is unavailable', async () => {
-    scenario('node report.js');
-    const task = await create(true);
-    await harness.waitForIdle();
-    expect(runs()[0].messages.map((message: { method: string }) => message.method)).not.toContain(
-      'thread/compact/start',
-    );
-    expect(harness.store.listSessions(task.id)[0]!.agentSessionId).toBe('codex-thread');
-  });
-  it('commits in the managed linked worktree with the git preset while auto-approve is off', async () => {
-    scenario("/bin/bash -lc 'git commit -m report'", true);
+describe('a Codex worker committing under the git preset', () => {
+  beforeEach(() => scenario("/bin/bash -lc 'git commit -m report'", true));
+
+  it('is allowed without asking anyone', async () => {
     const task = await create();
     await harness.waitForIdle();
-    const saved = harness.store.getTask(task.id)!;
-    expect(saved.status).toBe('review');
-    expect(saved.worktreePath).toBe(
-      path.join(dir, 'data', 'wt', path.basename(saved.worktreePath!)),
-    );
-    expect(
-      execFileSync('git', ['log', '-1', '--format=%s'], {
-        cwd: saved.worktreePath!,
-        encoding: 'utf8',
-      }).trim(),
-    ).toBe('docs: add report');
-    expect(
-      execFileSync('git', ['log', '-1', '--format=%s'], { cwd: repo, encoding: 'utf8' }).trim(),
-    ).toBe('init');
     expect(harness.store.lastEvent(task.id, 'permission_decision')!.data).toMatchObject({
       behavior: 'allow',
       auto: true,
     });
-    expect(runs()[0].messages).toContainEqual({ id: 42, result: { decision: 'accept' } });
   });
 
-  it('pauses for an unlisted command and forwards a manual allow-once answer', async () => {
-    scenario('node report.js');
-    const task = await create();
-    await vi.waitFor(() =>
-      expect(harness.store.getTask(task.id)!.status).toBe('awaiting_permission'),
-    );
-    const [request] = harness.permissionRequests(task.id);
-    expect(request!.summary).toBe('node report.js');
-    harness.answerPermission(task.id, { requestId: request!.requestId, behavior: 'allow' });
+  it('answers Codex with accept', async () => {
+    await create();
     await harness.waitForIdle();
     expect(runs()[0].messages).toContainEqual({ id: 42, result: { decision: 'accept' } });
   });
 
-  it('forwards a denial without running the requested commit', async () => {
-    scenario('node report.js', true);
+  it('commits in the task worktree, not in the repository', async () => {
     const task = await create();
-    await vi.waitFor(() => expect(harness.permissionRequests(task.id)).toHaveLength(1));
-    harness.answerPermission(task.id, {
-      requestId: harness.permissionRequests(task.id)[0]!.requestId,
-      behavior: 'deny',
-      message: 'Do not run this',
-    });
     await harness.waitForIdle();
-    expect(runs()[0].messages).toContainEqual({ id: 42, result: { decision: 'decline' } });
-    expect(
-      execFileSync('git', ['status', '--porcelain'], {
-        cwd: harness.store.getTask(task.id)!.worktreePath!,
+    const saved = harness.store.getTask(task.id)!;
+    expect([
+      execFileSync('git', ['log', '-1', '--format=%s'], {
+        cwd: saved.worktreePath!,
         encoding: 'utf8',
-      }),
-    ).toBe('');
+      }).trim(),
+      execFileSync('git', ['log', '-1', '--format=%s'], { cwd: repo, encoding: 'utf8' }).trim(),
+    ]).toEqual(['docs: add report', 'init']);
   });
 
-  it('auto-approves an ordinary request', async () => {
-    scenario('node report.js');
-    const task = await create(true);
-    await harness.waitForIdle();
-    expect(harness.permissionRequests(task.id)).toEqual([]);
-    expect(runs()[0].messages).toContainEqual({ id: 42, result: { decision: 'accept' } });
-  });
-
-  it('still asks about a dangerous wrapped command while auto-approve is on', async () => {
-    scenario("/bin/bash -lc 'rm -rf /'");
-    const task = await create(true);
-    await vi.waitFor(() => expect(harness.permissionRequests(task.id)).toHaveLength(1));
-    expect(harness.permissionRequests(task.id)[0]).toMatchObject({
-      risk: 'deletes the system or your home directory',
-      suggestedRules: [],
-    });
-    harness.stopTask(task.id);
-    await harness.waitForIdle();
-    expect(harness.permissionRequests(task.id)).toEqual([]);
-    expect(harness.store.getTask(task.id)!.status).toBe('stopped');
-  });
-
-  it('continues a stopped conversation through thread/resume', async () => {
-    writeFileSync(path.join(dir, 'scenario.json'), JSON.stringify({ text: 'Report finished' }));
+  it('lets the PM take the task to review', async () => {
     const task = await create();
     await harness.waitForIdle();
-    harness.store.updateTask(task.id, { status: 'stopped' });
-    harness.chat(task.id, 'What is the progress?');
-    await harness.waitForIdle();
-    expect(runs()[1].messages[2]).toMatchObject({
-      method: 'thread/resume',
-      params: { threadId: 'codex-thread', approvalPolicy: 'on-request' },
-    });
-    expect(runs()[1].messages[3].params.input).toEqual([
-      { type: 'text', text: 'What is the progress?' },
-    ]);
-    expect(harness.store.lastEvent(task.id, 'chat_end')!.data).toEqual({ reason: 'completed' });
+    expect(harness.store.getTask(task.id)!.status).toBe('review');
   });
 });

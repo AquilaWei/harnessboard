@@ -17,11 +17,11 @@ const keyPaths = (strings: object, prefix = ''): string[] =>
     .sort();
 
 describe('translations', () => {
-  it('uses the configured planner in approval descriptions in both languages', () => {
-    expect(en.describe.planReady).toContain('{{agent}}');
-    expect(en.describe.planReadyQuestions).toContain('{{agent}}');
-    expect(zhTW.describe.planReady).toContain('{{agent}}');
-    expect(zhTW.describe.planReadyQuestions).toContain('{{agent}}');
+  it('names the PM in the criteria approval description in both languages', () => {
+    expect([en.describe.criteriaReady, zhTW.describe.criteriaReady]).toEqual([
+      expect.stringContaining('{{agent}}'),
+      expect.stringContaining('{{agent}}'),
+    ]);
   });
 
   it('have the same keys in English and zh-TW', () => {

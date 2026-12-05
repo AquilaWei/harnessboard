@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import type { TaskMode, TaskStatus, TaskView } from '@harnessboard/shared';
+import type { TaskStatus, TaskView } from '@harnessboard/shared';
 import { newlyWaiting, openTab, waitingSnapshot } from '../src/notify';
 
-const task = (id: number, status: TaskStatus, mode: TaskMode = 'single') =>
-  ({ id, status, mode }) as TaskView;
+const task = (id: number, status: TaskStatus) => ({ id, status }) as TaskView;
 
 describe('newlyWaiting', () => {
   it('returns nothing on the first load', () => {
@@ -56,12 +55,8 @@ describe('openTab', () => {
     expect(openTab(task(1, 'review'))).toBe('changes');
   });
 
-  it('opens a single task waiting for approval on its criteria', () => {
-    expect(openTab(task(1, 'awaiting_approval', 'single'))).toBe('criteria');
-  });
-
-  it('opens a loop waiting for approval on its features', () => {
-    expect(openTab(task(1, 'awaiting_approval', 'loop'))).toBe('features');
+  it('opens a task waiting for approval on its criteria', () => {
+    expect(openTab(task(1, 'awaiting_approval'))).toBe('criteria');
   });
 
   it('opens a task waiting for permission on the timeline', () => {
@@ -85,7 +80,6 @@ it('opens PM questions in the reply conversation', () => {
   expect(
     openTab({
       ...task(1, 'awaiting_approval'),
-      workflow: 'pm',
       pmQuestion: { kind: 'question', message: 'Install tool?' },
     }),
   ).toBe('chat');
@@ -94,7 +88,6 @@ it('opens PM questions in the reply conversation', () => {
 it('notifies for a new forwarded request while a PM already waits and ignores removals', () => {
   const first = {
     ...task(1, 'awaiting_permission'),
-    workflow: 'pm' as const,
     permissionRequests: [
       {
         requestId: 'a',
@@ -123,7 +116,6 @@ it('opens forwarded permissions above the timeline even with an unanswered PM qu
   expect(
     openTab({
       ...task(1, 'awaiting_approval'),
-      workflow: 'pm',
       pmQuestion: { kind: 'question' },
       permissionRequests: [{ forwardNote: 'Review this.' }],
     } as TaskView),

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PmConfig } from './pm.js';
 import type { AgentRole, TaskAgents } from './agents.js';
-import type { PlanQuestion } from './loop.js';
 
 export const TASK_STATUSES = [
   'backlog',
@@ -31,13 +30,6 @@ export const NOTIFY_STATUSES: ReadonlySet<TaskStatus> = new Set([
   'failed',
   'paused_safety',
 ]);
-
-/**
- * `single`: one prompt, handed off across sessions until the agent finishes.
- * `loop`: an initializer turn writes a feature list, then each turn implements one
- * feature; a configured tester or the harness verifies it before counting it.
- */
-export type TaskMode = 'single' | 'loop';
 
 /**
  * Where a task works. `worktree`: on its own branch in a worktree of its own, merged into
@@ -80,19 +72,10 @@ export interface PermissionPolicy {
   approvalRules?: import('./permissions.js').TaskApprovalRule[];
   /** Tool rules passed to `--allowedTools`, e.g. `Bash(npm test)`. */
   allowedTools: string[];
-  /** Maps to `--dangerously-skip-permissions`; must be opted into per task. */
-  skipPermissions: boolean;
-  /**
-   * Allow tools the rules do not cover without asking, unless they are dangerous (see
-   * `riskOf`). On by default; absent on tasks from before it was the default, which means off.
-   */
-  autoApprove?: boolean;
 }
 
 export interface Task {
-  /** Missing on in-memory legacy callers; persisted tasks always have a workflow. */
-  workflow?: 'legacy' | 'pm';
-  pm?: PmConfig | null;
+  pm: PmConfig;
   id: number;
   title: string;
   /** Optional local translation for display; never replaces the original title. */
@@ -127,25 +110,14 @@ export interface Task {
    */
   priorSpans: CommitSpan[];
   status: TaskStatus;
-  mode: TaskMode;
-  /**
-   * Shell command the harness runs to check the work. A loop task needs one before it
-   * starts building; with `confirmPlan` it may be set when the plan is approved.
-   */
+  /** Shell command the PM runs to verify integrated work; `null` when none was set. */
   verifyCommand: string | null;
-  /**
-   * What must hold for the work to count as done, agreed with the user. Both the
-   * implementer and the reviewer are given it; `null` when none was set.
-   */
+  /** What must hold for the work to count as done, agreed with the user; `null` before. */
   acceptance: string | null;
-  /**
-   * Wait for the user to approve a plan before changing anything: the feature list of a
-   * loop task, or the acceptance criteria a single task's agent proposes in a read-only
-   * discussion first.
-   */
+  /** Wait for the user to approve the PM's proposed spec before building; always set now. */
   confirmPlan: boolean;
   /**
-   * The task is being planned in Draft: when its plan or criteria are approved it waits as
+   * The task is being planned in Draft: when its criteria are approved it waits as
    * `pending` until the harness picks it, instead of starting at once.
    */
   deferred: boolean;
@@ -160,9 +132,27 @@ export interface Task {
   updatedAt: number;
 }
 
+/** A decision the PM needs from the user, with choices to pick from (possibly none). */
+export interface PlanQuestion {
+  question: string;
+  /** Short answers suggested, the recommendation first; empty for open questions. */
+  options: string[];
+}
+
+/** Outcome of running a task's verify command. */
+export interface VerifyResult {
+  command: string;
+  ok: boolean;
+  /** `null` when the command was killed (timeout or stop). */
+  exitCode: number | null;
+  timedOut: boolean;
+  /** Tail of combined stdout and stderr. */
+  output: string;
+}
+
 /**
- * Stored as the `criteria` event each time a single task's discussion session finishes
- * (first proposal and every revision). Nothing is changed until the user approves.
+ * Stored as the `criteria` event each time the PM proposes the spec (first proposal and
+ * every revision). Nothing is changed until the user approves.
  */
 export interface CriteriaProposal {
   /** The criteria section of the reply; `null` when the agent did not write one. */
@@ -175,68 +165,6 @@ export interface CriteriaProposal {
 
 /** Stored as the `criteria_approved` event; the criteria are saved on the task too. */
 export interface CriteriaApproval {
-  criteria: string;
-}
-
-/** Who asked for a change to a spec that work has already started on. */
-export type SpecChangeOrigin = 'user' | 'implementer';
-
-/**
- * Stored as the `spec_revision` event when the user asks to change a single task's spec
- * after the spec file was written, and again for each reply to a proposed change. The spec
- * author answers it in a read-only session with a {@link SpecChangeProposal}.
- */
-export interface SpecRevisionRequest {
-  message: string;
-  /** The task's status when asked; a rejected change returns a task that was in review there. */
-  status: TaskStatus;
-}
-
-/**
- * Stored as the `spec_change` event: revised acceptance criteria waiting for the user, from
- * the spec author answering a {@link SpecRevisionRequest} or from the implementer's
- * `SPEC CHANGE:` block. Nothing more is built until the user approves or rejects it.
- */
-export interface SpecChangeProposal {
-  from: SpecChangeOrigin;
-  /** Why: the user's message, or the reason on the implementer's marker line. */
-  reason: string;
-  /** The criteria in force when the change was proposed. */
-  previous: string;
-  /** The complete revised criteria; `null` when the reply had none, so the user writes them. */
-  criteria: string | null;
-  /** The reply the proposal was read from. */
-  reply: string;
-  /** Status a rejection returns the task to. */
-  onReject: 'queued' | 'review';
-  /**
-   * The spec author's read-only session that wrote a proposal from the user's request;
-   * `null` for the implementer's. Later implementer sessions never continue it.
-   */
-  sessionId: string | null;
-  /**
-   * Id of the `spec_revision` event the spec author was given and answered; `null` for the
-   * implementer's. A request made while it answered stays waiting for its own answer.
-   */
-  requestId: number | null;
-}
-
-/**
- * Stored as the `spec_delivered` event in the session whose prompt carries a request for a
- * spec change or a decision on one, so it counts as told only once that session heard it.
- */
-export interface SpecDelivery {
-  /** Id of the `spec_revision` or `spec_change_decision` event. */
-  eventId: number;
-}
-
-/** Stored as the `spec_change_decision` event when the user approves or rejects a change. */
-export interface SpecChangeDecision {
-  approved: boolean;
-  from: SpecChangeOrigin;
-  reason: string;
-  previous: string;
-  /** The criteria now in force: the approved ones, or the unchanged `previous`. */
   criteria: string;
 }
 

@@ -32,7 +32,6 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     midTurnInput: true,
     sessionIds: 'harness',
     permissionPrompts: true,
-    readOnlyGit: true,
     effort: true,
   };
 
@@ -76,8 +75,6 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (spec.access === 'readOnly') {
       // Default permission mode: in print mode every tool not listed here is refused.
       args.push('--allowedTools', ...(spec.toolsOnly ? [] : READ_ONLY_TOOLS), ...spec.allowedTools);
-    } else if (spec.skipPermissions) {
-      args.push('--dangerously-skip-permissions');
     } else {
       args.push('--permission-mode', 'acceptEdits');
       if (spec.allowedTools.length > 0) args.push('--allowedTools', ...spec.allowedTools);

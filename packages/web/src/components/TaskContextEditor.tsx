@@ -20,7 +20,6 @@ export function TaskContextEditor({
   const [compact, setCompact] = useState(30);
   const [pmCompact, setPmCompact] = useState(30);
   const [saving, setSaving] = useState(false);
-  const pm = task.workflow === 'pm';
   useEffect(() => {
     const value = resolveThresholds(task.contextPolicy);
     setSoft(value.softPct);
@@ -39,7 +38,7 @@ export function TaskContextEditor({
             softPct: soft,
             hardPct: hard,
             compactPct: compact,
-            ...(pm ? { pmCompactPct: pmCompact } : {}),
+            pmCompactPct: pmCompact,
           });
           onSaved();
         } catch (error) {
@@ -82,19 +81,17 @@ export function TaskContextEditor({
           onChange={(e) => setCompact(e.target.valueAsNumber)}
         />
       </label>
-      {pm && (
-        <label>
-          {t('form.pmCompact')}
-          <input
-            type="number"
-            min={0}
-            max={89}
-            required
-            value={pmCompact}
-            onChange={(e) => setPmCompact(e.target.valueAsNumber)}
-          />
-        </label>
-      )}
+      <label>
+        {t('form.pmCompact')}
+        <input
+          type="number"
+          min={0}
+          max={89}
+          required
+          value={pmCompact}
+          onChange={(e) => setPmCompact(e.target.valueAsNumber)}
+        />
+      </label>
       <p>{t('form.contextUpdateHint')}</p>
       <button type="submit" disabled={saving}>
         {t('form.contextSave')}

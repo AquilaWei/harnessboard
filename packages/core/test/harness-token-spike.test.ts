@@ -10,11 +10,13 @@ import {
   FAKE_CLAUDE,
   assistantText,
   compactBoundary,
-  createHistoricalTask,
+  createApprovedTask,
   init,
   makeRepo,
+  pmDispatchAndWait,
   result,
   tempDir,
+  toReview,
   usageResult,
   writeFile,
   writeScenario,
@@ -37,11 +39,6 @@ beforeEach(() => {
       codex: {
         provider: 'codex',
         command: fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url)),
-        model: null,
-      },
-      gemini: {
-        provider: 'gemini',
-        command: fileURLToPath(new URL('./fixtures/fake-gemini.mjs', import.meta.url)),
         model: null,
       },
     },
@@ -75,11 +72,27 @@ function scenario(...sessions: unknown[][][]) {
   vi.stubEnv('FAKE_CLAUDE_SCENARIO', writeScenario(dir, sessions));
 }
 
+/** The PM's first turn spends past the 100k-token window, then hangs until stopped. */
+const pmSpike = [[init('pm-thread'), call('one', 100_001), { __hang: true }]];
+
+/** After the PM's dispatch turn, a quiet worker, the secretary and the PM's acceptance. */
+const [, quietWorker, secretary, accept] = toReview(
+  init('worker-thread'),
+  assistantText('done', 1_000),
+  result('done'),
+);
+/** A PM turn whose `lines` come before its dispatch, followed by a run to review. */
+const toReviewAfter = (...lines: unknown[]) => [
+  [[init('pm-thread'), ...lines, ...pmDispatchAndWait(), result('Step complete')]],
+  quietWorker!,
+  secretary!,
+  accept!,
+];
+
 const create = (extra = {}) =>
-  createHistoricalTask(harness, {
+  createApprovedTask(harness, {
     prompt: 'Build it',
     repo,
-    confirmPlan: false,
     queue: true,
     compactPct: 0,
     softPct: 80,
@@ -89,15 +102,21 @@ const create = (extra = {}) =>
 
 describe('token spike protection', () => {
   it('stops a live agent before its final result', async () => {
-    scenario([[init(), call('one', 60_000), call('two', 40_001), { __hang: true }]]);
+    scenario([[init('pm-thread'), call('one', 60_000), call('two', 40_001), { __hang: true }]]);
     const task = await create();
     await harness.waitForIdle();
     expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
+  });
+
+  it('ends the session as a safety pause', async () => {
+    scenario([[init('pm-thread'), call('one', 60_000), call('two', 40_001), { __hang: true }]]);
+    const task = await create();
+    await harness.waitForIdle();
     expect(harness.store.listSessions(task.id)[0]?.endReason).toBe('safety_pause');
   });
 
   it('persists evidence including cached consumption', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
+    scenario(pmSpike);
     const task = await create();
     await harness.waitForIdle();
     expect(harness.store.lastEvent(task.id, 'safety_pause')?.data).toMatchObject({
@@ -109,7 +128,7 @@ describe('token spike protection', () => {
   });
 
   it('retains partial usage when killed before a final result', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
+    scenario(pmSpike);
     const task = await create();
     await harness.waitForIdle();
     expect(harness.store.lastEvent(task.id, 'usage')?.data).toMatchObject({
@@ -120,17 +139,21 @@ describe('token spike protection', () => {
   });
 
   it('does not count repeated assistant messages twice', async () => {
-    scenario([
-      [init(), call('one', 60_000), call('one', 60_000), usageResult('done', 60_000, 0, 0.1)],
-    ]);
+    scenario(...toReviewAfter(call('one', 60_000), call('one', 60_000)));
     const task = await create();
     await harness.waitForIdle();
     expect(harness.store.getTask(task.id)?.status).toBe('review');
   });
 
-  it('preserves work already written by the agent', async () => {
-    scenario([
-      [init(), writeFile('progress.txt', 'Keep this'), call('one', 100_001), { __hang: true }],
+  it('preserves work already written by a worker', async () => {
+    const [dispatch] = toReview();
+    scenario(dispatch!, [
+      [
+        init('worker-thread'),
+        writeFile('progress.txt', 'Keep this'),
+        call('one', 100_001),
+        { __hang: true },
+      ],
     ]);
     const task = await create();
     await harness.waitForIdle();
@@ -140,18 +163,26 @@ describe('token spike protection', () => {
     );
   });
 
-  it('blocks a subsequent workflow step when only final usage is available', async () => {
-    scenario([[init(), usageResult('done', 100_001, 0, 0.1)]]);
-    const task = await create({ reviewer: 'claude' });
+  it('starts no further session when only a final usage report crosses the limit', async () => {
+    const [dispatch] = toReview();
+    scenario(dispatch!, [[init('worker-thread'), usageResult('done', 100_001, 0, 0.1)]]);
+    const task = await create();
     await harness.waitForIdle();
     harness.tick();
     await harness.waitForIdle();
-    expect(harness.store.listSessions(task.id)).toHaveLength(1);
+    expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual(['pm', 'worker']);
+  });
+
+  it('pauses the task when only a final usage report crosses the limit', async () => {
+    const [dispatch] = toReview();
+    scenario(dispatch!, [[init('worker-thread'), usageResult('done', 100_001, 0, 0.1)]]);
+    const task = await create();
+    await harness.waitForIdle();
     expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
   });
 
   it('allows other tasks to run after one pauses', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]], [[init(), result('done')]]);
+    scenario(pmSpike, ...toReviewAfter());
     const paused = await create();
     await harness.waitForIdle();
     const other = await create();
@@ -162,19 +193,8 @@ describe('token spike protection', () => {
     ]).toEqual(['paused_safety', 'review']);
   });
 
-  it('does not automatically deliver queued chat while safety-paused', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
-    const task = await create();
-    await harness.waitForIdle();
-    harness.chat(task.id, 'Please explain');
-    harness.tick();
-    await harness.waitForIdle();
-    expect(harness.pendingChat(task.id)).toEqual(['Please explain']);
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
-  });
-
   it('keeps a paused task paused after restarting the harness', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
+    scenario(pmSpike);
     const task = await create();
     await harness.waitForIdle();
     await harness.shutdown();
@@ -182,28 +202,26 @@ describe('token spike protection', () => {
     harness = Harness.open(config);
     await harness.start();
     await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
-    expect(harness.status().running).toEqual([]);
+    expect([harness.store.getTask(task.id)?.status, harness.status().running]).toEqual([
+      'paused_safety',
+      [],
+    ]);
   });
 
   it('resets the window and subtracts old conversation usage on manual resume', async () => {
-    scenario(
-      [[init(), call('one', 100_001), { __hang: true }]],
-      [[init(), call('two', 50_000), usageResult('done', 150_001, 0, 0.1)]],
-    );
+    scenario(pmSpike, ...toReviewAfter(call('two', 50_000)));
     const task = await create();
     await harness.waitForIdle();
     harness.queueTask(task.id);
     await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)?.status).toBe('review');
-    expect(harness.store.eventsOfKind(task.id, 'safety_pause')).toHaveLength(1);
+    expect([
+      harness.store.getTask(task.id)?.status,
+      harness.store.eventsOfKind(task.id, 'safety_pause'),
+    ]).toEqual(['review', [expect.anything()]]);
   });
 
   it('pauses again when new consumption exceeds the limit after resume', async () => {
-    scenario(
-      [[init(), call('one', 100_001), { __hang: true }]],
-      [[init(), call('two', 100_001), { __hang: true }]],
-    );
+    scenario(pmSpike, [[init('pm-thread'), call('two', 100_001), { __hang: true }]]);
     const task = await create();
     await harness.waitForIdle();
     harness.queueTask(task.id);
@@ -211,22 +229,10 @@ describe('token spike protection', () => {
     expect(harness.store.eventsOfKind(task.id, 'safety_pause')).toHaveLength(2);
   });
 
-  it('does not restore a chat task to review after a safety pause', async () => {
-    scenario(
-      [[init(), assistantText('done', 1_000), result('done')]],
-      [[init(), call('one', 100_001), { __hang: true }]],
-    );
-    const task = await create();
-    await harness.waitForIdle();
-    harness.chat(task.id, 'Keep working');
-    await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
-    expect(harness.store.lastEvent(task.id, 'chat_end')?.data).toEqual({ reason: 'safety_pause' });
-  });
-
   it('monitors usage reported at the end of compaction', async () => {
-    scenario([
-      [init(), assistantText('done', 35_000), usageResult('done', 10, 0, 0.01)],
+    const [dispatch] = toReview();
+    scenario(dispatch!, [
+      [init('worker-thread'), assistantText('done', 35_000), usageResult('done', 10, 0, 0.01)],
       [compactBoundary(35_000, 4_000), usageResult('', 100_001, 0, 0.1)],
     ]);
     config.fallbackContextWindow = 100_000;
@@ -236,7 +242,7 @@ describe('token spike protection', () => {
   });
 
   it('leaves a task paused when protection is disabled', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
+    scenario(pmSpike);
     const task = await create();
     await harness.waitForIdle();
     harness.updateSettings({ tokenSpike: { ...config.tokenSpike, enabled: false } });
@@ -245,24 +251,21 @@ describe('token spike protection', () => {
 
   it('allows high consumption with protection disabled', async () => {
     harness.updateSettings({ tokenSpike: { ...config.tokenSpike, enabled: false } });
-    scenario([[init(), call('one', 100_001), result('done')]]);
+    scenario(...toReviewAfter(call('one', 100_001)));
     const task = await create();
     await harness.waitForIdle();
     expect(harness.store.getTask(task.id)?.status).toBe('review');
   });
 });
 
-describe('legacy usage baseline', () => {
-  it('retains earlier consumption when the most recent historical record has no usage', async () => {
-    scenario(
-      [[init(), call('one', 100_001), { __hang: true }]],
-      [[init(), call('two', 50_000), usageResult('done', 150_001, 0, 0.1)]],
-    );
+describe('usage baseline', () => {
+  it('retains earlier consumption when the most recent record has no usage', async () => {
+    scenario(pmSpike, ...toReviewAfter(call('two', 50_000)));
     const task = await create();
     await harness.waitForIdle();
     const session = harness.store.listSessions(task.id)[0]!;
     harness.store.appendEvent(task.id, session.id, 'usage', {
-      role: 'implementer',
+      role: 'pm',
       agentId: 'claude',
       durationMs: 1,
       usage: null,
@@ -275,13 +278,10 @@ describe('legacy usage baseline', () => {
 
 describe('crash recovery of safety pauses', () => {
   it('retains the last checkpoint as the usage baseline after an interrupted shutdown', async () => {
-    scenario(
-      [[init(), call('one', 100_001), { __hang: true }]],
-      [[init(), call('two', 50_000), usageResult('done', 150_001, 0, 0.1)]],
-    );
+    scenario(pmSpike, ...toReviewAfter(call('two', 50_000)));
     const task = await create();
     await harness.waitForIdle();
-    harness.store.startSession('unfinished', task.id, 'implementer', 'claude', 'sess');
+    harness.store.startSession('unfinished', task.id, 'pm', 'claude', 'sess');
     harness.store.updateSessionContext('unfinished', 1_000, null);
     harness.store.appendEvent(task.id, 'unfinished', 'usage_checkpoint', {
       usage: {
@@ -297,22 +297,10 @@ describe('crash recovery of safety pauses', () => {
     await harness.start();
     harness.queueTask(task.id);
     await harness.waitForIdle();
-    expect(harness.store.eventsOfKind(task.id, 'safety_pause')).toHaveLength(1);
-    expect(harness.store.getTask(task.id)?.status).toBe('review');
-  });
-
-  it('closes a dangling chat without restoring its previous executable status', async () => {
-    scenario([[init(), call('one', 100_001), { __hang: true }]]);
-    const task = await create();
-    await harness.waitForIdle();
-    const session = harness.store.listSessions(task.id)[0]!;
-    harness.store.appendEvent(task.id, session.id, 'chat_message', {
-      text: 'Working',
-      returnTo: 'queued',
-    });
-    await harness.start();
-    expect(harness.store.lastEvent(task.id, 'chat_end')?.data).toEqual({ reason: 'safety_pause' });
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
+    expect([
+      harness.store.getTask(task.id)?.status,
+      harness.store.eventsOfKind(task.id, 'safety_pause'),
+    ]).toEqual(['review', [expect.anything()]]);
   });
 });
 
@@ -332,37 +320,9 @@ describe('provider consumption monitoring', () => {
     );
     const task = await create({ implementer: 'codex' });
     await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
     expect(harness.store.lastEvent(task.id, 'safety_pause')?.data).toMatchObject({
       observedTokens: 100_001,
       source: 'codex',
     });
-  });
-
-  it('pauses Gemini at turn end before starting its reviewer', async () => {
-    const file = path.join(dir, 'gemini.json');
-    vi.stubEnv('FAKE_GEMINI_SCENARIO', file);
-    writeFileSync(
-      file,
-      JSON.stringify({
-        runs: [
-          [
-            { type: 'init', session_id: 'gemini-thread' },
-            { type: 'message', role: 'assistant', content: 'done' },
-            {
-              type: 'result',
-              status: 'success',
-              stats: { input_tokens: 100_000, output_tokens: 1 },
-            },
-          ],
-        ],
-      }),
-    );
-    const task = await create({ implementer: 'gemini', reviewer: 'claude' });
-    await harness.waitForIdle();
-    harness.tick();
-    await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)?.status).toBe('paused_safety');
-    expect(harness.store.listSessions(task.id)).toHaveLength(1);
   });
 });

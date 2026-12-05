@@ -95,7 +95,7 @@ export class Secretary {
       !this.task.pm?.workers.some((p) => p.agentId === agentId && p.models.includes(model))
     )
       throw new Error('Secretary profile/model is not permitted');
-    if (profile.provider === 'gemini' || profile.sandbox === 'docker')
+    if (profile.sandbox === 'docker')
       throw new Error('Secretary requires a local Claude Code or Codex profile');
     if (this.host.blocked(agentId)) throw new Error('Secretary provider is waiting for quota');
   }
@@ -126,13 +126,7 @@ export class Secretary {
     if (this.state || !this.approval()) return;
     const candidates = this.task.pm!.workers.flatMap((worker) => {
       const profile = this.host.config.agents[worker.agentId];
-      if (
-        !profile ||
-        profile.provider === 'gemini' ||
-        profile.sandbox === 'docker' ||
-        this.host.blocked(worker.agentId)
-      )
-        return [];
+      if (!profile || profile.sandbox === 'docker' || this.host.blocked(worker.agentId)) return [];
       return worker.models.map((model) => ({ agentId: worker.agentId, model }));
     });
     // Names are a preference only, not a price guarantee. The PM can explicitly replace it.
@@ -357,8 +351,8 @@ export class Secretary {
             agentId: state.agentId,
             access: 'readOnly',
             resume: null,
-            pmModel: state.model,
-            pmEffort: state.effort,
+            model: state.model,
+            effort: state.effort,
             toolsOnly: true,
             cwd,
             mcpServers: { harnessboard: bridge.server },

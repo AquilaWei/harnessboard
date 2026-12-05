@@ -3,10 +3,10 @@ import type { Session } from '@harnessboard/shared';
 import { describe, expect, it } from 'vitest';
 import { openTarget } from '../src/open.js';
 
-const implementer: Session = {
+const pm: Session = {
   id: 's1',
   taskId: 1,
-  role: 'implementer',
+  role: 'pm',
   agentId: 'claude',
   agentSessionId: 'agent-s1',
   startedAt: 0,
@@ -15,34 +15,20 @@ const implementer: Session = {
   contextTokens: 10_000,
   contextWindow: null,
 };
+const worker: Session = { ...pm, id: 's2', role: 'worker', agentSessionId: 'agent-s2' };
 
 describe('opening a worktree task', () => {
-  it('continues its implementer session in its worktree', () => {
+  it("continues its PM's session in its worktree", () => {
     const target = openTarget({
       id: 1,
       status: 'review',
       workspace: 'worktree',
       baseRef: 'main',
       worktreePath: '/data/wt/abc-1',
-      sessions: [implementer],
+      sessions: [worker, pm],
+      implementerSessionId: 's1',
     });
     expect([target.agentSessionId, target.dir]).toEqual(['agent-s1', '/data/wt/abc-1']);
-  });
-});
-
-describe('opening a task whose spec author also implemented it', () => {
-  it('continues the spec session the implementer worked in', () => {
-    const spec: Session = { ...implementer, id: 's0', role: 'spec', agentSessionId: 'agent-s0' };
-    const target = openTarget({
-      id: 1,
-      status: 'review',
-      workspace: 'worktree',
-      baseRef: 'main',
-      worktreePath: '/data/wt/abc-1',
-      sessions: [spec],
-      implementerSessionId: 's0',
-    });
-    expect(target.agentSessionId).toBe('agent-s0');
   });
 });
 
@@ -56,7 +42,7 @@ describe('opening a base task', () => {
         workspace: 'base',
         baseRef: 'main',
         worktreePath: '/repo',
-        sessions: [implementer],
+        sessions: [pm],
       });
     expect(open).toThrow('hb chat 1'); // the message is localised; the command is not
   });
@@ -70,7 +56,7 @@ describe('opening a base task', () => {
         workspace: 'base',
         baseRef: 'main',
         worktreePath: '/repo',
-        sessions: [implementer],
+        sessions: [pm],
       });
     expect(open).toThrow('hb chat 1'); // the message is localised; the command is not
   });

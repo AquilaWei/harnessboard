@@ -13,7 +13,6 @@ vi.mock('../src/components/PmDetails', () => ({ PmDetails: () => null }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const task = {
-  workflow: 'pm',
   sessionCount: 0,
   workspace: 'worktree',
   permission: { allowedTools: ['Bash(secret-command:*)'], skipPermissions: false },

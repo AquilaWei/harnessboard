@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHistoricalTask } from './helpers.js';
 // Planning in Draft, waiting as pending until quota allows, and moving tasks by hand.
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,17 +7,18 @@ import { Harness } from '../src/harness.js';
 import {
   FAKE_CLAUDE,
   assistantText,
+  createApprovedTask,
+  createDraft,
   init,
   makeRepo,
+  pmSpec,
   rateLimit,
-  result,
   tempDir,
-  writeFile,
+  toReview,
   writeScenario,
 } from './helpers.js';
 
 const FUTURE_SEC = 4_000_000_000;
-const PROPOSAL = 'I read main.js.\n## Acceptance criteria\n- prints hi';
 
 let dir: string;
 let repo: string;
@@ -46,24 +46,15 @@ function scenario(...sessions: unknown[][][]): void {
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, sessions);
 }
 
-/** A discussion session that also reports the five-hour quota nearly used up. */
-const discussion = (reply: string, utilization: number) => [
-  [
-    init(),
-    rateLimit('allowed', utilization, FUTURE_SEC),
-    assistantText(reply, 10_000),
-    result(reply),
-  ],
-];
-const specFile = [
-  [
-    init(),
-    assistantText('spec written', 10_000),
-    writeFile('docs/specs/001-add-a-greeting.md', '# Spec'),
-    result('spec written'),
-  ],
-];
-const worked = [[init(), assistantText('done', 10_000), result('done')]];
+/** The PM's spec turn, also reporting the five-hour quota at `utilization`. */
+const proposal = (utilization: number) => pmSpec(rateLimit('allowed', utilization, FUTURE_SEC));
+/** The sessions that take an approved task to review without changing anything. */
+const worked = toReview(init('worker-thread'), assistantText('done', 10_000), {
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  result: 'done',
+});
 
 const status = (id: number) => harness.store.getTask(id)!.status;
 
@@ -79,7 +70,7 @@ function useUpQuota(): void {
   });
 }
 
-/** Runs queued sessions until the task has nothing left to start (spec, then work). */
+/** Ticks until the task has nothing left to start. */
 async function runAll(now = Date.now()): Promise<void> {
   for (let i = 0; i < 3; i++) {
     harness.tick(now);
@@ -88,7 +79,7 @@ async function runAll(now = Date.now()): Promise<void> {
 }
 
 async function plannedAndApproved() {
-  const task = await createHistoricalTask(harness, { prompt: 'Add a greeting', repo });
+  const task = await createDraft(harness, { prompt: 'Add a greeting', repo });
   harness.planTask(task.id);
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
@@ -96,164 +87,139 @@ async function plannedAndApproved() {
   return task;
 }
 
+/** A task stopped after its criteria were approved, as if stopped while queued. */
+async function stoppedTask() {
+  return createApprovedTask(harness, { prompt: 'x', repo });
+}
+
 describe('planning a draft', () => {
-  it('starts the initial spec discussion even when quota is over the configured pause level', async () => {
-    scenario(discussion(PROPOSAL, 0.9));
+  it('starts the spec discussion even when quota is over the configured pause level', async () => {
+    scenario(proposal(0.9));
     harness.config.quotaPauseUtilization = 0.4;
     useUpQuota();
-    const task = await createHistoricalTask(harness, { prompt: 'Add a greeting', repo });
+    const task = await createDraft(harness, { prompt: 'Add a greeting', repo });
     harness.planTask(task.id);
     await harness.waitForIdle();
     expect(status(task.id)).toBe('awaiting_approval');
   });
 
-  it('puts a normally queued task in pending after its criteria are approved', async () => {
-    scenario(discussion(PROPOSAL, 0.9));
+  it('puts the task in pending once its criteria are approved', async () => {
+    scenario(proposal(0.9));
     useUpQuota();
-    const task = await createHistoricalTask(harness, {
-      prompt: 'Add a greeting',
-      repo,
-      confirmPlan: true,
-      queue: true,
-    });
-    await harness.waitForIdle();
-    expect(harness.store.getTask(task.id)!.deferred).toBe(false);
-    expect(harness.approveCriteria(task.id).status).toBe('pending');
-  });
-  it('waits for approval while the task is still marked as planned in Draft', async () => {
-    scenario(discussion(PROPOSAL, 0.1));
-    const task = await createHistoricalTask(harness, { prompt: 'Add a greeting', repo });
+    const task = await createDraft(harness, { prompt: 'Add a greeting', repo });
     harness.planTask(task.id);
     await harness.waitForIdle();
-    expect([status(task.id), harness.store.getTask(task.id)!.deferred]).toEqual([
-      'awaiting_approval',
-      true,
-    ]);
+    expect(harness.approveCriteria(task.id).status).toBe('pending');
+  });
+
+  it('marks the task as planned in Draft while it waits for approval', async () => {
+    scenario(proposal(0.1));
+    const task = await createDraft(harness, { prompt: 'Add a greeting', repo });
+    harness.planTask(task.id);
+    await harness.waitForIdle();
+    expect(harness.store.getTask(task.id)!.deferred).toBe(true);
   });
 
   it('is refused for a task that is not a draft', async () => {
     useUpQuota();
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
+    const task = await createApprovedTask(harness, { prompt: 'x', repo, queue: true });
     expect(() => harness.planTask(task.id)).toThrow(/only a draft/);
   });
 });
 
 describe('approving a planned draft', () => {
   it('leaves it pending while quota is used up', async () => {
-    scenario(discussion(PROPOSAL, 0.97), specFile, worked);
+    scenario(proposal(0.97), ...worked);
     const task = await plannedAndApproved();
     expect(status(task.id)).toBe('pending');
   });
 
   it('starts it once the quota window has reset', async () => {
-    scenario(discussion(PROPOSAL, 0.97), specFile, worked);
+    // The PM's own quota check reads the clock, so the reset is a real second away.
+    const reset = Math.ceil(Date.now() / 1000) + 1;
+    scenario(pmSpec(rateLimit('allowed', 0.97, reset)), ...worked);
     const task = await plannedAndApproved();
-    await runAll(FUTURE_SEC * 1000 + 1);
+    await new Promise((resolve) => setTimeout(resolve, reset * 1000 - Date.now() + 50));
+    await runAll();
     expect(status(task.id)).toBe('review');
   });
 
   it('starts it at once when quota is free', async () => {
-    scenario(discussion(PROPOSAL, 0.1), specFile, worked);
+    scenario(proposal(0.1), ...worked);
     const task = await plannedAndApproved();
     await runAll();
     expect(status(task.id)).toBe('review');
   });
 
   it('is not planned again after it was picked', async () => {
-    scenario(discussion(PROPOSAL, 0.1), specFile, worked);
+    scenario(proposal(0.1), ...worked);
     const task = await plannedAndApproved();
     expect(harness.store.getTask(task.id)!.deferred).toBe(false);
   });
 });
 
 describe('picking pending tasks', () => {
-  it('starts one at a time within the concurrency limit', async () => {
-    scenario(worked);
-    const first = await createHistoricalTask(harness, { prompt: 'One', repo, acceptance: '- a' });
-    const second = await createHistoricalTask(harness, { prompt: 'Two', repo, acceptance: '- b' });
-    harness.store.appendEvent(first.id, null, 'criteria_approved', { criteria: '- a' });
-    harness.store.appendEvent(second.id, null, 'criteria_approved', { criteria: '- b' });
+  /** Two drafts whose criteria were agreed, both pending while quota is used up. */
+  async function twoPending() {
+    const first = await createApprovedTask(harness, { prompt: 'One', repo, acceptance: '- a' });
+    const second = await createApprovedTask(harness, { prompt: 'Two', repo, acceptance: '- b' });
     useUpQuota();
     harness.pendTask(first.id);
     harness.pendTask(second.id);
+    return { first, second };
+  }
+
+  it('starts one at a time within the concurrency limit', async () => {
+    scenario(...worked);
+    const { first, second } = await twoPending();
     harness.tick(FUTURE_SEC * 1000 + 1);
     expect([status(first.id), status(second.id)]).toEqual(['queued', 'pending']);
   });
 
   it('promotes pending tasks in their user-set order', async () => {
-    scenario(worked);
-    const first = await createHistoricalTask(harness, { prompt: 'One', repo, acceptance: '- a' });
-    const second = await createHistoricalTask(harness, { prompt: 'Two', repo, acceptance: '- b' });
-    harness.store.appendEvent(first.id, null, 'criteria_approved', { criteria: '- a' });
-    harness.store.appendEvent(second.id, null, 'criteria_approved', { criteria: '- b' });
-    useUpQuota();
-    harness.pendTask(first.id);
-    harness.pendTask(second.id);
+    scenario(...worked);
+    const { first, second } = await twoPending();
     harness.reorderPending(second.id, first.id);
     harness.tick(FUTURE_SEC * 1000 + 1);
     expect([status(second.id), status(first.id)]).toEqual(['queued', 'pending']);
   });
 
   it('refuses to reorder a task that is not pending', async () => {
-    const task = await createHistoricalTask(harness, { prompt: 'One', repo, acceptance: '- a' });
+    const task = await createApprovedTask(harness, { prompt: 'One', repo });
     expect(() => harness.reorderPending(task.id, null)).toThrow(/only a pending task/);
   });
 });
 
 describe('moving tasks by hand', () => {
-  it('refuses to put a draft without a spec in pending', async () => {
-    const task = await createHistoricalTask(harness, { prompt: 'x', repo });
+  it('refuses to put a draft without approved criteria in pending', async () => {
+    const task = await createDraft(harness, { prompt: 'x', repo });
     expect(() => harness.pendTask(task.id)).toThrow(/plan it first/);
   });
 
   it('takes a stopped task back to draft', async () => {
-    useUpQuota();
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
-    harness.stopTask(task.id);
+    const task = await stoppedTask();
     expect(harness.toDraft(task.id).status).toBe('backlog');
   });
 
   it('marks a stopped task done without merging', async () => {
-    useUpQuota();
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
-    harness.stopTask(task.id);
+    const task = await stoppedTask();
     expect(harness.completeTask(task.id).status).toBe('done');
   });
 
   it('marks a failed task done', async () => {
-    const task = await createHistoricalTask(harness, { prompt: 'x', repo });
+    const task = await createApprovedTask(harness, { prompt: 'x', repo });
     harness.store.updateTask(task.id, { status: 'failed' });
     expect(harness.completeTask(task.id).status).toBe('done');
   });
 
   it('refuses to mark a draft done', async () => {
-    const task = await createHistoricalTask(harness, { prompt: 'x', repo });
-    expect(() => harness.completeTask(task.id)).toThrow(/only a task in review, failed or stopped/);
+    const task = await createDraft(harness, { prompt: 'x', repo });
+    expect(() => harness.completeTask(task.id)).toThrow();
   });
 
   it('takes a done task back to draft', async () => {
-    scenario(worked);
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
+    scenario(...worked);
+    const task = await createApprovedTask(harness, { prompt: 'x', repo, queue: true });
     await harness.waitForIdle();
     harness.completeTask(task.id);
     await harness.waitForCleanup();
@@ -261,13 +227,8 @@ describe('moving tasks by hand', () => {
   });
 
   it('reopens a done task as pending', async () => {
-    scenario(worked);
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
+    scenario(...worked);
+    const task = await createApprovedTask(harness, { prompt: 'x', repo, queue: true });
     await harness.waitForIdle();
     harness.completeTask(task.id);
     await harness.waitForCleanup();
@@ -276,19 +237,14 @@ describe('moving tasks by hand', () => {
   });
 
   it('refuses to move a running task to draft', async () => {
-    scenario([[init(), assistantText('working', 1)]]);
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      queue: true,
-    });
+    scenario([[init('pm-thread'), assistantText('working', 1)]]);
+    const task = await createApprovedTask(harness, { prompt: 'x', repo, queue: true });
     expect(() => harness.toDraft(task.id)).toThrow(/cannot be moved|running/);
     harness.stopTask(task.id);
   });
 
   it('stops a pending task', async () => {
-    scenario(discussion(PROPOSAL, 0.97), specFile, worked);
+    scenario(proposal(0.97), ...worked);
     const task = await plannedAndApproved();
     expect(harness.stopTask(task.id).status).toBe('stopped');
   });

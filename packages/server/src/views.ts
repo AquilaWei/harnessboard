@@ -2,34 +2,16 @@
 import { pmWork, pmQuestion, pmSecretary } from '@harnessboard/core';
 import type { PricingService } from '@harnessboard/core';
 import type { PmAcceptance } from '@harnessboard/shared';
-import {
-  contextPct,
-  estimateCodexCost,
-  resolveThresholds,
-  toQuestions,
-} from '@harnessboard/shared';
+import { contextPct, estimateCodexCost, resolveThresholds } from '@harnessboard/shared';
 import type {
-  ChatEnd,
   ChatEntry,
-  ChatMessage,
-  ChatQueueCleared,
-  ChatQueued,
   ContextView,
   CriteriaApproval,
-  SpecRecord,
-  TestReport,
   CriteriaProposal,
   MergeConflict,
   MergeRecord,
-  FeatureSnapshot,
-  LoopProgress,
   PermissionDecisionRecord,
   PermissionRequest,
-  PlanApproval,
-  PlanProposal,
-  PlanView,
-  ReviewRecord,
-  ReviewRequest,
   Session,
   Task,
   TaskUsage,
@@ -39,7 +21,6 @@ import type {
   UsageRecord,
   SafetyPause,
 } from '@harnessboard/shared';
-import { readPlan } from '@harnessboard/core';
 import type { Harness, HarnessConfig, Store } from '@harnessboard/core';
 
 const SUMMARY_CHARS = 600;
@@ -51,8 +32,8 @@ export function taskView(task: Task, harness: Harness): TaskView {
   const pmSession =
     sessions.find((s) => s.id === pmTurnSession && s.agentId === task.pm?.agentId) ??
     sessions.findLast((s) => s.role === 'pm' && s.agentId === task.pm?.agentId);
-  const works = task.workflow === 'pm' ? pmWork(store, task.id) : [];
-  const secretary = task.workflow === 'pm' ? pmSecretary(store, task.id) : null;
+  const works = pmWork(store, task.id);
+  const secretary = pmSecretary(store, task.id);
   const permissions = harness.permissionRequests(task.id);
   const escalation = store.lastEvent(task.id, 'pm_secretary_escalation')?.data as
     | {
@@ -90,111 +71,22 @@ export function taskView(task: Task, harness: Harness): TaskView {
       updatedAt: event?.ts ?? undefined,
     };
   };
-  const workflow = store.lastEvent(task.id, 'workflow_run');
-  const chat = store.lastEvent(task.id, 'chat_message');
-  const active = (chat?.id ?? 0) > (workflow?.id ?? 0) ? chat : workflow;
+  const active = store.lastEvent(task.id, 'workflow_run');
   const latest = sessions.find((session) => session.id === active?.sessionId) ?? sessions.at(-1);
   return {
     ...task,
     operations: harness.taskOperations(task.id),
-    ...(task.workflow === 'pm'
+    secretary: secretary
       ? {
-          secretary: secretary
-            ? {
-                ...secretary,
-                // Older states also listed them; the session table is complete for all.
-                sessionIds: sessions.filter((s) => s.role === 'secretary').map((s) => s.id),
-                provider: config.agents[secretary.agentId]?.provider ?? secretary.agentId,
-                usage: taskUsage(
-                  task.id,
-                  store,
-                  sessions.filter((s) => s.role === 'secretary'),
-                  secretary.status === 'running' && harness.activity(task.id) !== null,
-                  Date.now(),
-                  true,
-                  (model, tokens, reported) =>
-                    harness.pricing.modelCost(model, tokens, reported, (message) =>
-                      harness.store.getTask(task.id)
-                        ? harness.store.appendEvent(task.id, null, 'pricing', { message })
-                        : undefined,
-                    ),
-                ),
-              }
-            : null,
-          work: works.map((work) => ({
-            ...work,
-            provider: config.agents[work.agentId]?.provider ?? work.agentId,
-            reportedModel: work.sessionId
-              ? ((
-                  store.lastSessionEvent(work.sessionId, 'init')?.data as
-                    { model?: string } | undefined
-                )?.model ?? null)
-              : null,
-            ...(work.status === 'running' && activityFor(work.sessionId).activity
-              ? {
-                  activity: activityFor(work.sessionId).activity,
-                  updatedAt:
-                    activityFor(work.sessionId).updatedAt ?? work.updatedAt ?? task.updatedAt,
-                }
-              : {}),
-            ...(permissions.some((p) => p.sessionId === work.sessionId)
-              ? { status: 'awaiting_permission' as const, reviewStage: reviewStage(work) }
-              : work.status === 'awaiting_pm'
-                ? { reviewStage: reviewStage(work) }
-                : {}),
-            usage: taskUsage(
-              task.id,
-              store,
-              sessions.filter((s) => s.id === work.sessionId || work.sessionIds?.includes(s.id)),
-              [
-                'queued',
-                'running',
-                'awaiting_permission',
-                'awaiting_children',
-                'awaiting_pm',
-              ].includes(work.status),
-              Date.now(),
-              true,
-              (model, tokens, reported) =>
-                harness.pricing.modelCost(model, tokens, reported, (message) =>
-                  harness.store.getTask(task.id)
-                    ? harness.store.appendEvent(task.id, null, 'pricing', { message })
-                    : undefined,
-                ),
-            ),
-          })),
-          pmState: {
-            provider: config.agents[task.pm!.agentId]?.provider ?? task.pm!.agentId,
-            model: pmSession
-              ? ((
-                  store.lastSessionEvent(pmSession.id, 'init')?.data as
-                    { model?: string } | undefined
-                )?.model ?? null)
-              : null,
-            status: pmQuestion(store, task.id)
-              ? 'awaiting_approval'
-              : task.status === 'running' &&
-                  (store.lastEvent(task.id, 'pm_reply')?.id ?? 0) >
-                    (store.lastEvent(task.id, 'pm_turn')?.id ?? 0) &&
-                  works.some((w) =>
-                    [
-                      'queued',
-                      'running',
-                      'awaiting_children',
-                      'awaiting_pm',
-                      'awaiting_permission',
-                    ].includes(w.status),
-                  )
-                ? 'awaiting_children'
-                : task.status,
-            activity: activityFor(pmSession?.id).activity,
-            updatedAt: activityFor(pmSession?.id).updatedAt ?? null,
-          },
-          pmUsage: taskUsage(
+          ...secretary,
+          // Older states also listed them; the session table is complete for all.
+          sessionIds: sessions.filter((s) => s.role === 'secretary').map((s) => s.id),
+          provider: config.agents[secretary.agentId]?.provider ?? secretary.agentId,
+          usage: taskUsage(
             task.id,
             store,
-            sessions.filter((s) => s.role === 'pm'),
-            harness.activity(task.id) !== null,
+            sessions.filter((s) => s.role === 'secretary'),
+            secretary.status === 'running' && harness.activity(task.id) !== null,
             Date.now(),
             true,
             (model, tokens, reported) =>
@@ -204,11 +96,85 @@ export function taskView(task: Task, harness: Harness): TaskView {
                   : undefined,
               ),
           ),
-          pmAcceptanceCurrent: harness.pmAcceptanceCurrent(task.id),
-          pmQuestion: pmQuestion(store, task.id),
-          pmAcceptance: (store.lastEvent(task.id, 'pm_acceptance')?.data as PmAcceptance) ?? null,
         }
-      : {}),
+      : null,
+    work: works.map((work) => ({
+      ...work,
+      provider: config.agents[work.agentId]?.provider ?? work.agentId,
+      reportedModel: work.sessionId
+        ? ((store.lastSessionEvent(work.sessionId, 'init')?.data as { model?: string } | undefined)
+            ?.model ?? null)
+        : null,
+      ...(work.status === 'running' && activityFor(work.sessionId).activity
+        ? {
+            activity: activityFor(work.sessionId).activity,
+            updatedAt: activityFor(work.sessionId).updatedAt ?? work.updatedAt ?? task.updatedAt,
+          }
+        : {}),
+      ...(permissions.some((p) => p.sessionId === work.sessionId)
+        ? { status: 'awaiting_permission' as const, reviewStage: reviewStage(work) }
+        : work.status === 'awaiting_pm'
+          ? { reviewStage: reviewStage(work) }
+          : {}),
+      usage: taskUsage(
+        task.id,
+        store,
+        sessions.filter((s) => s.id === work.sessionId || work.sessionIds?.includes(s.id)),
+        ['queued', 'running', 'awaiting_permission', 'awaiting_children', 'awaiting_pm'].includes(
+          work.status,
+        ),
+        Date.now(),
+        true,
+        (model, tokens, reported) =>
+          harness.pricing.modelCost(model, tokens, reported, (message) =>
+            harness.store.getTask(task.id)
+              ? harness.store.appendEvent(task.id, null, 'pricing', { message })
+              : undefined,
+          ),
+      ),
+    })),
+    pmState: {
+      provider: config.agents[task.pm!.agentId]?.provider ?? task.pm!.agentId,
+      model: pmSession
+        ? ((store.lastSessionEvent(pmSession.id, 'init')?.data as { model?: string } | undefined)
+            ?.model ?? null)
+        : null,
+      status: pmQuestion(store, task.id)
+        ? 'awaiting_approval'
+        : task.status === 'running' &&
+            (store.lastEvent(task.id, 'pm_reply')?.id ?? 0) >
+              (store.lastEvent(task.id, 'pm_turn')?.id ?? 0) &&
+            works.some((w) =>
+              [
+                'queued',
+                'running',
+                'awaiting_children',
+                'awaiting_pm',
+                'awaiting_permission',
+              ].includes(w.status),
+            )
+          ? 'awaiting_children'
+          : task.status,
+      activity: activityFor(pmSession?.id).activity,
+      updatedAt: activityFor(pmSession?.id).updatedAt ?? null,
+    },
+    pmUsage: taskUsage(
+      task.id,
+      store,
+      sessions.filter((s) => s.role === 'pm'),
+      harness.activity(task.id) !== null,
+      Date.now(),
+      true,
+      (model, tokens, reported) =>
+        harness.pricing.modelCost(model, tokens, reported, (message) =>
+          harness.store.getTask(task.id)
+            ? harness.store.appendEvent(task.id, null, 'pricing', { message })
+            : undefined,
+        ),
+    ),
+    pmAcceptanceCurrent: harness.pmAcceptanceCurrent(task.id),
+    pmQuestion: pmQuestion(store, task.id),
+    pmAcceptance: (store.lastEvent(task.id, 'pm_acceptance')?.data as PmAcceptance) ?? null,
     safetyPause:
       task.status === 'paused_safety'
         ? ((store.lastEvent(task.id, 'safety_pause')?.data as SafetyPause | undefined) ?? null)
@@ -216,19 +182,11 @@ export function taskView(task: Task, harness: Harness): TaskView {
     sessionCount: sessions.length,
     latestSessionId: latest?.id ?? null,
     context: latest ? contextView(task, latest, store, config) : null,
-    loop: task.mode === 'loop' ? loopProgress(task, store) : null,
     activity: harness.activity(task.id),
-    lastReview: (store.lastEvent(task.id, 'review')?.data as ReviewRecord | undefined) ?? null,
-    reviewPending: harness.pendingReview(task.id) !== null,
-    plan: task.mode === 'loop' ? planSummary(task.id, store) : null,
-    planFeedbackPending: harness.pendingPlanFeedback(task.id) !== null,
     criteria: harness.criteriaProposal(task),
-    specFile: harness.specFile(task.id),
-    specChange: harness.specChange(task.id),
-    specRevisionPending: harness.pendingSpecRevision(task.id) !== null,
     merge: harness.lastMerge(task.id),
-    permissionRequests:
-      task.workflow === 'pm' ? permissions.filter((p) => p.forwardNote !== undefined) : permissions,
+    // Only requests the PM forwarded wait on the user; the rest are the PM's to decide.
+    permissionRequests: permissions.filter((p) => p.forwardNote !== undefined),
     usage: taskUsage(
       task.id,
       store,
@@ -373,50 +331,9 @@ function totalTokens(models: ModelTotals): number {
   return t.input + t.output + t.cacheRead + t.cacheWrite;
 }
 
-/** Latest proposal while a loop task's plan is not approved yet. */
-function planSummary(taskId: number, store: Store): TaskView['plan'] {
-  if (store.lastEvent(taskId, 'plan_approved') && !store.planReopened(taskId)) return null;
-  const proposal = store.lastEvent(taskId, 'plan')?.data as PlanProposal | undefined;
-  if (!proposal) return null;
-  return {
-    total: proposal.features.length,
-    questions: proposal.questions.length,
-    suggestedVerify: proposal.suggestedVerify,
-  };
-}
-
-/**
- * The plan as it is in the worktree right now (it may have been edited in an interactive
- * session), with the planner's latest reply and questions.
- */
-export function planView(task: Task, store: Store): PlanView {
-  const proposal = store.lastEvent(task.id, 'plan')?.data as PlanProposal | undefined;
-  const approved =
-    store.lastEvent(task.id, 'plan_approved') !== undefined && !store.planReopened(task.id);
-  const base = {
-    reply: proposal?.reply ?? null,
-    approved,
-  };
-  if (!task.worktreePath) {
-    return { ...base, features: null, error: null, suggestedVerify: null, questions: [] };
-  }
-  try {
-    const plan = readPlan(task.worktreePath);
-    return { ...base, ...plan, error: null };
-  } catch (err) {
-    return {
-      ...base,
-      features: null,
-      error: (err as Error).message,
-      suggestedVerify: proposal?.suggestedVerify ?? null,
-      questions: toQuestions(proposal?.questions),
-    };
-  }
-}
-
 /**
  * A task's history as steps: sessions (at their start, with the final reply) interleaved
- * with feature snapshots, review requests, reviews and handoffs.
+ * with spec proposals and approvals, merges and permission decisions.
  */
 export function timeline(taskId: number, store: Store): TimelineEntry[] {
   const entries: TimelineEntry[] = store.listSessions(taskId).map((session) => {
@@ -431,18 +348,9 @@ export function timeline(taskId: number, store: Store): TimelineEntry[] {
     return { kind: 'session', ts: session.startedAt, session, summary };
   });
   const kinds = [
-    'features',
-    'review_request',
-    'review',
     'handoff',
-    'plan',
-    'plan_feedback',
-    'plan_approved',
     'criteria',
     'criteria_approved',
-    'test_report',
-    'spec_written',
-    'chat_message',
     'merge_conflict',
     'merged',
     'permission_request',
@@ -459,18 +367,9 @@ export function timeline(taskId: number, store: Store): TimelineEntry[] {
 
 function timelineEvent(
   kind:
-    | 'features'
-    | 'review_request'
-    | 'review'
     | 'handoff'
-    | 'plan'
-    | 'plan_feedback'
-    | 'plan_approved'
     | 'criteria'
     | 'criteria_approved'
-    | 'test_report'
-    | 'spec_written'
-    | 'chat_message'
     | 'merge_conflict'
     | 'merged'
     | 'permission_request'
@@ -479,30 +378,12 @@ function timelineEvent(
   data: unknown,
 ): TimelineEntry {
   switch (kind) {
-    case 'features':
-      return { kind, ts, snapshot: data as FeatureSnapshot };
-    case 'review_request':
-      return { kind, ts, request: data as ReviewRequest };
-    case 'review':
-      return { kind, ts, review: data as ReviewRecord };
     case 'handoff':
       return { kind, ts, note: (data as { note: string | null }).note };
-    case 'plan':
-      return { kind, ts, proposal: data as PlanProposal };
-    case 'plan_feedback':
-      return { kind, ts, message: (data as { message: string }).message };
-    case 'plan_approved':
-      return { kind, ts, approval: data as PlanApproval };
     case 'criteria':
       return { kind, ts, proposal: data as CriteriaProposal };
     case 'criteria_approved':
       return { kind, ts, approval: data as CriteriaApproval };
-    case 'test_report':
-      return { kind, ts, report: data as TestReport };
-    case 'spec_written':
-      return { kind, ts, spec: data as SpecRecord };
-    case 'chat_message':
-      return { kind, ts, message: data as ChatMessage };
     case 'merge_conflict':
       return { kind, ts, conflict: data as MergeConflict };
     case 'merged':
@@ -514,63 +395,17 @@ function timelineEvent(
   }
 }
 
-/**
- * The user's chat messages with the agent's text and tool uses in reply, oldest first,
- * then the messages still waiting to be sent. Only what happened in chats is included;
- * the workflow's sessions are on the timeline. Pending messages that were sent appear once,
- * as the message they were sent in.
- */
+/** The user's messages to the PM and its replies, oldest first. */
 export function chatTranscript(taskId: number, store: Store): ChatEntry[] {
-  if (store.getTask(taskId)?.workflow === 'pm') {
-    return store.eventsOfKinds(taskId, ['pm_user', 'pm_reply']).flatMap<ChatEntry>((event) => {
-      const text = (event.data as { text: string }).text;
-      return event.kind === 'pm_user'
-        ? [{ kind: 'user' as const, ts: event.ts, text }]
-        : [
-            { kind: 'agent' as const, ts: event.ts, text },
-            { kind: 'end' as const, ts: event.ts, reason: 'completed' as const },
-          ];
-    });
-  }
-  const first = store.eventsOfKinds(taskId, ['chat_message', 'chat_queued'])[0];
-  if (!first) return [];
-  const entries: ChatEntry[] = [];
-  let pending: { ts: number; text: string }[] = [];
-  let inChat = false;
-  const kinds = [
-    'chat_message',
-    'chat_end',
-    'chat_queued',
-    'chat_queue_cleared',
-    'text',
-    'tool_use',
-    'compact',
-  ];
-  for (const e of store.eventsOfKinds(taskId, kinds, first.id - 1)) {
-    if (e.kind === 'chat_queued') {
-      pending.push({ ts: e.ts, text: (e.data as ChatQueued).text });
-    } else if (e.kind === 'chat_queue_cleared') {
-      const text = pending.map((p) => p.text).join('\n\n');
-      entries.push({ kind: 'dropped', ts: e.ts, text, cleared: e.data as ChatQueueCleared });
-      pending = [];
-    } else if (e.kind === 'chat_message') {
-      inChat = true;
-      pending = [];
-      entries.push({ kind: 'user', ts: e.ts, text: (e.data as ChatMessage).text });
-    } else if (e.kind === 'chat_end') {
-      inChat = false;
-      entries.push({ kind: 'end', ts: e.ts, reason: (e.data as ChatEnd).reason });
-    } else if (inChat && e.kind === 'text') {
-      entries.push({ kind: 'agent', ts: e.ts, text: (e.data as { text: string }).text });
-    } else if (inChat && e.kind === 'tool_use') {
-      const tool = e.data as { name: string; summary: string };
-      entries.push({ kind: 'tool', ts: e.ts, name: tool.name, summary: tool.summary });
-    } else if (inChat && e.kind === 'compact') {
-      const { preTokens, postTokens } = e.data as { preTokens: number; postTokens: number };
-      entries.push({ kind: 'compact', ts: e.ts, preTokens, postTokens });
-    }
-  }
-  return [...entries, ...pending.map((p) => ({ kind: 'pending' as const, ...p }))];
+  return store.eventsOfKinds(taskId, ['pm_user', 'pm_reply']).flatMap<ChatEntry>((event) => {
+    const text = (event.data as { text: string }).text;
+    return event.kind === 'pm_user'
+      ? [{ kind: 'user' as const, ts: event.ts, text }]
+      : [
+          { kind: 'agent' as const, ts: event.ts, text },
+          { kind: 'end' as const, ts: event.ts, reason: 'completed' as const },
+        ];
+  });
 }
 
 function contextView(
@@ -589,21 +424,5 @@ function contextView(
     window,
     pct: contextPct(session.contextTokens, window),
     ...resolveThresholds(task.contextPolicy),
-  };
-}
-
-/** Latest feature list the harness recorded for a loop task. */
-export function latestSnapshot(store: Store, taskId: number): FeatureSnapshot | null {
-  return (store.lastEvent(taskId, 'features')?.data as FeatureSnapshot | undefined) ?? null;
-}
-
-function loopProgress(task: Task, store: Store): LoopProgress | null {
-  const snapshot = latestSnapshot(store, task.id);
-  if (!snapshot) return null;
-  return {
-    total: snapshot.features.length,
-    claimed: snapshot.features.filter((f) => f.passes).length,
-    verified: snapshot.verifiedPassing,
-    lastVerify: snapshot.verify,
   };
 }

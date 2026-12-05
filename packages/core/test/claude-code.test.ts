@@ -253,7 +253,6 @@ describe('ClaudeCodeAdapter.buildArgs', () => {
     effort: null,
     access: 'edit' as const,
     allowedTools: ['Bash(git add *)'],
-    skipPermissions: false,
     askPermission: false,
   };
 
@@ -262,12 +261,6 @@ describe('ClaudeCodeAdapter.buildArgs', () => {
       '--permission-prompt-tool',
       'stdio',
     ]);
-  });
-
-  it('never asks when skipPermissions is set', () => {
-    expect(
-      adapter.buildArgs({ ...spec, askPermission: true, skipPermissions: true }),
-    ).not.toContain('--permission-prompt-tool');
   });
 
   it('never asks in a read-only session', () => {
@@ -309,23 +302,9 @@ describe('ClaudeCodeAdapter.buildArgs', () => {
     expect(adapter.buildArgs({ ...spec, resume: true })).toContain('--resume');
   });
 
-  it('skips permission flags only when skipPermissions is set', () => {
-    expect(adapter.buildArgs({ ...spec, skipPermissions: true })).toEqual([
-      '-p',
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--session-id',
-      'id-1',
-      '--dangerously-skip-permissions',
-    ]);
-  });
-
-  it('limits a read-only session to inspection tools, ignoring skipPermissions', () => {
+  it('limits a read-only session to inspection tools', () => {
     const readOnly = { ...spec, access: 'readOnly' as const, allowedTools: [] };
-    expect(adapter.buildArgs({ ...readOnly, skipPermissions: true })).toEqual([
+    expect(adapter.buildArgs(readOnly)).toEqual([
       '-p',
       '--input-format',
       'stream-json',

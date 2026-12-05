@@ -1,72 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
   AgentEvent,
-  Feature,
   ModelInfo,
   PermissionDecisionRecord,
   PermissionRequest,
-  SpecChangeProposal,
-  TaskAgents,
   PmWork,
   TaskView,
 } from '@harnessboard/shared';
-import { formatDuration, roleEffort, roleModel } from '@harnessboard/shared';
+import { formatDuration } from '@harnessboard/shared';
 import { t } from './i18n.js';
 
 const STATUS_WIDTH = 13;
 
 export function formatTaskRow(task: TaskView): string {
   const ctx = task.context ? `${task.context.pct.toFixed(1)}%`.padStart(6) : '     -';
-  const loop = task.loop ? `  [${task.loop.verified}/${task.loop.total}]` : '';
-  return `${String(task.id).padStart(4)}  ${task.status.padEnd(STATUS_WIDTH)} ${ctx}  ${task.title}${loop}`;
-}
-
-/** One line per feature: a checkmark only when the agent marked it passing. */
-export function formatFeature(feature: Feature): string {
-  return `  ${feature.passes ? '✓' : '·'} ${feature.id}  ${feature.description}`;
-}
-
-/**
- * A spec change waiting for the user: who asked and why, the reply it was read from, the
- * criteria in force and the proposed ones, one under the other, then the commands that
- * decide it. For the user's own request the reason is their message, so the reply is the
- * only place the spec author's explanation and questions show.
- */
-export function formatSpecChange(taskId: number, change: SpecChangeProposal): string {
-  const indent = (text: string) => text.replace(/^/gm, '    ');
-  const proposed = change.criteria
-    ? `  ${t('specChangeProposed')}\n${indent(change.criteria)}`
-    : `  ${t('specChangeNoCriteria', { id: taskId })}`;
-  const reply = change.reply ? [`  ${t('specChangeReply')}`, indent(change.reply)] : [];
-  return [
-    t(change.from === 'user' ? 'specChangeFromUser' : 'specChangeFromImplementer', {
-      reason: change.reason,
-    }),
-    ...reply,
-    `  ${t('specChangeCurrent')}`,
-    indent(change.previous),
-    proposed,
-    t('specChangeNext', { id: taskId }),
-  ].join('\n');
-}
-
-/**
- * `hb models`: each role's profile, model and effort, one role per line. An unset model or
- * effort shows as the default label, since the profile or the CLI then decides.
- */
-export function formatTaskAgents(a: TaskAgents): string[] {
-  const shown = (model?: string | null, effort?: string | null) =>
-    `${model ?? t('defaultModel')}  ${effort ?? t('defaultEffort')}`;
-  // The spec line shows what its sessions run with, which an unset author inherits from the implementer.
-  const spec = shown(roleModel(a, 'spec'), roleEffort(a, 'spec'));
-  return [
-    `spec         ${a.spec ?? t('sameAsImplementer')}  ${spec}`,
-    `designer     ${a.designer ?? '-'}  ${a.designer ? shown(a.designerModel, a.designerEffort) : ''}`,
-    `implementer  ${a.implementer}  ${shown(a.implementerModel, a.implementerEffort)}`,
-    `fallback     ${a.implementerFallback ?? '-'}  ${a.implementerFallback ? shown(a.implementerFallbackModel, a.implementerFallbackEffort) : ''}`,
-    `tester       ${a.tester ?? '-'}  ${a.tester ? shown(a.testerModel, a.testerEffort) : ''}`,
-    `reviewer     ${a.reviewer ?? '-'}  ${a.reviewer ? shown(a.reviewerModel, a.reviewerEffort) : ''}`,
-  ];
+  return `${String(task.id).padStart(4)}  ${task.status.padEnd(STATUS_WIDTH)} ${ctx}  ${task.title}`;
 }
 
 /**

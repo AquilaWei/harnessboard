@@ -223,18 +223,23 @@ describe('push API', () => {
 });
 
 const newTask = {
+  pm: {
+    agentId: 'claude',
+    model: null,
+    effort: null,
+    workers: [{ agentId: 'claude', models: [null] }],
+  },
   title: 'Fix the login page',
   prompt: 'secret prompt text',
   repoPath: '/repo',
   baseRef: 'main',
   workspace: 'worktree' as const,
-  mode: 'single' as const,
   verifyCommand: null,
   acceptance: null,
   confirmPlan: false,
-  agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+  agents: { implementer: 'claude' },
   contextPolicy: { size: 'small' as const },
-  permission: { allowedTools: [], skipPermissions: false },
+  permission: { allowedTools: [] },
 };
 const keys = { publicKey: 'public', privateKey: 'private' };
 const phone = (endpoint: string) => ({ endpoint, keys: { p256dh: 'p', auth: 'a' } });
@@ -477,7 +482,7 @@ describe('push trigger in the API', () => {
     const { id } = harness.store.createTask(newTask);
     harness.store.updateTask(id, { status: 'review' });
     // Any change the harness announces carries the task's status; this one is the simplest.
-    harness.setAutoApprove(id, true);
+    harness.setAllowedTools(id, ['Read']);
     await vi.waitFor(() => expect(pushed.sent.map((s) => s.endpoint)).toEqual(['https://push/1']));
   });
 
@@ -495,7 +500,7 @@ describe('push trigger in the API', () => {
     const { id } = harness.store.createTask(newTask);
     harness.store.updateTask(id, { status: 'review' });
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    harness.setAutoApprove(id, true);
+    harness.setAllowedTools(id, ['Read']);
     await vi.waitFor(() => expect(logged).toHaveBeenCalled());
     const calls = logged.mock.calls;
     logged.mockRestore();

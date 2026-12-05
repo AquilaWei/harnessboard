@@ -67,7 +67,6 @@ export function NewTaskDialog({ settings, onClose, onCreated }: Props) {
       const task = await api.createTask({
         prompt,
         repo: repo.trim(),
-        workflow: 'pm',
         pm,
         title: title.trim() || prompt.split('\n')[0] || '',
         ...(workspace === 'base' ? { workspace } : {}),

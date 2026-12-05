@@ -8,10 +8,10 @@ import type {
   ModelInfo,
   NewAgentProfile,
   AgentEffortUpdate,
-  AgentsUpdate,
   CommitInfo,
   CreateTaskInput,
   DeletedTask,
+  LegacyTask,
   Device,
   FolderInfo,
   FolderListing,
@@ -20,14 +20,12 @@ import type {
   TailscaleStarted,
   PairRequest,
   PermissionDecision,
-  PlanView,
   HarnessStatus,
   Settings,
   StoredEvent,
   VersionInfo,
   TaskDetail,
   TaskView,
-  TaskNotes,
   TimelineEntry,
   WorktreeDiff,
   PasskeySession,
@@ -226,7 +224,6 @@ export const api = {
     request<{ show: string }>(`/tasks/${id}/commits/${encodeURIComponent(hash)}`),
   diff: (id: number) => request<WorktreeDiff>(`/tasks/${id}/diff`),
   timeline: (id: number) => request<TimelineEntry[]>(`/tasks/${id}/timeline`),
-  notes: (id: number) => request<TaskNotes>(`/tasks/${id}/notes`),
   setTaskContext: (id: number, policy: import('@harnessboard/shared').ContextPolicy) =>
     send<unknown>('PUT', `/tasks/${id}/context`, policy),
   agents: () => request<AgentInfo[]>('/agents'),
@@ -255,32 +252,23 @@ export const api = {
   complete: (id: number) => send<unknown>('POST', `/tasks/${id}/complete`),
   answerPermission: (id: number, decision: PermissionDecision) =>
     send<unknown>('POST', `/tasks/${id}/permission`, decision),
-  setAgents: (id: number, update: AgentsUpdate) =>
-    send<unknown>('PUT', `/tasks/${id}/agents`, update),
   revokeApprovalRule: (id: number, ruleId: string) =>
     send<unknown>('DELETE', `/tasks/${id}/approval-rules/${encodeURIComponent(ruleId)}`),
   setAllowedTools: (id: number, rules: string[]) =>
     send<unknown>('PUT', `/tasks/${id}/allowed-tools`, { rules }),
   deleteTask: (id: number) => send<DeletedTask>('DELETE', `/tasks/${id}`),
-  plan: (id: number) => request<PlanView>(`/tasks/${id}/plan`),
   planFeedback: (id: number, message: string) =>
     send<unknown>('POST', `/tasks/${id}/plan/feedback`, { message }),
-  approvePlan: (id: number, verifyCommand: string) =>
-    send<unknown>('POST', `/tasks/${id}/plan/approve`, { verifyCommand }),
   approveCriteria: (id: number, criteria: string) =>
     send<unknown>('POST', `/tasks/${id}/criteria/approve`, { criteria }),
   reorderPending: (id: number, beforeId: number | null) =>
     send<unknown>('POST', `/tasks/${id}/reorder`, { beforeId }),
-  requestSpecRevision: (id: number, message: string) =>
-    send<unknown>('POST', `/tasks/${id}/spec-revision`, { message }),
-  rejectSpecChange: (id: number) => send<unknown>('POST', `/tasks/${id}/spec-change/reject`),
-  setAutoApprove: (id: number, on: boolean) =>
-    send<unknown>('PUT', `/tasks/${id}/auto-approve`, { on }),
   mergeTask: (id: number) => send<MergeResult>('POST', `/tasks/${id}/merge`),
   chat: (id: number) => request<ChatEntry[]>(`/tasks/${id}/chat`),
   sendChat: (id: number, message: string) =>
     send<unknown>('POST', `/tasks/${id}/chat`, { message }),
-  cancelChat: (id: number) => send<unknown>('DELETE', `/tasks/${id}/chat/pending`),
+  legacyTasks: () => request<LegacyTask[]>('/legacy-tasks'),
+  deleteLegacyTasks: () => send<{ backup: string | null }>('DELETE', '/legacy-tasks'),
   settings: () => request<Settings>('/settings'),
   saveSettings: (patch: Partial<Settings>) => send<Settings>('PUT', '/settings', patch),
   pairingSetup: () => request<PairingSetup>('/pairing/setup'),

@@ -79,20 +79,16 @@ it('drops unavailable worker profiles and unknown models', () => {
     { agentId: 'claude', models: [null] },
   ]);
 });
-it.each(['missing', 'gemini', 'docker', 'offline'])(
-  'falls back for unsupported PM %s',
-  (agentId) => {
-    const available = [
-      ...agents,
-      { id: 'gemini', ok: true, profile: { provider: 'gemini' } },
-      { id: 'docker', ok: true, profile: { provider: 'codex', sandbox: 'docker' } },
-      { id: 'offline', ok: false, profile: { provider: 'codex' } },
-    ] as AgentInfo[];
-    expect(sanitizePmConfig({ ...defaultPmConfig(), agentId }, available, catalogs)).toEqual(
-      defaultPmConfig(),
-    );
-  },
-);
+it.each(['missing', 'docker', 'offline'])('falls back for unsupported PM %s', (agentId) => {
+  const available = [
+    ...agents,
+    { id: 'docker', ok: true, profile: { provider: 'codex', sandbox: 'docker' } },
+    { id: 'offline', ok: false, profile: { provider: 'codex' } },
+  ] as AgentInfo[];
+  expect(sanitizePmConfig({ ...defaultPmConfig(), agentId }, available, catalogs)).toEqual(
+    defaultPmConfig(),
+  );
+});
 it('resets an unknown PM model and its effort', () => {
   expect(
     sanitizePmConfig({ ...defaultPmConfig(), model: 'obsolete', effort: 'high' }, agents, catalogs),

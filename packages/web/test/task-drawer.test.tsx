@@ -23,29 +23,22 @@ vi.mock('../src/live', () => ({ useLiveEvents: () => {}, useThrottled: (fn: () =
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// A single-mode task with a criteria list and a session, so every ordinary tab is offered.
+// A task with a criteria list and a session, so every ordinary tab is offered.
 const task = (fields: Partial<TaskDetail>) =>
   ({
     id: 1,
     title: 'Fix the login',
     status: 'running',
-    mode: 'single',
-    workflow: 'task',
     confirmPlan: true,
     acceptance: '- logs in with an email',
-    specFile: 'docs/specs/1-fix-the-login.md',
     workspace: 'worktree',
     worktreePath: null,
     branch: 'task/1',
     baseRef: 'main',
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    agents: { implementer: 'claude' },
     activity: null,
     context: null,
-    loop: null,
-    lastReview: null,
-    reviewPending: false,
     lastNotice: null,
-    plan: null,
     criteria: null,
     merge: null,
     operations: {
@@ -57,8 +50,7 @@ const task = (fields: Partial<TaskDetail>) =>
     sessionCount: 1,
     latestSessionId: 's1',
     sessions: [],
-    features: null,
-    permission: { allowedTools: [], skipPermissions: false },
+    permission: { allowedTools: [] },
     ...fields,
   }) as unknown as TaskDetail;
 
@@ -179,27 +171,9 @@ describe('TaskDrawer status box', () => {
     expect(request.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('when a review has findings expect them above the description', async () => {
-    await renderDrawer(
-      task({
-        status: 'review',
-        lastReview: {
-          agentId: 'codex',
-          verdict: 'changes',
-          round: 1,
-          findings: '- Fix the redirect',
-        } as TaskDetail['lastReview'],
-      }),
-    );
-    const findings = container.querySelector('.status-box .status-review')!;
-    const description = container.querySelector('.status-box .description')!;
-    expect(findings.compareDocumentPosition(description)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-
   it('when the PM asks a question expect the question above the description', async () => {
     await renderDrawer(
       task({
-        workflow: 'pm',
         status: 'awaiting_approval',
         pmQuestion: { kind: 'question', message: 'Which branch should it use?' },
       }),
@@ -219,7 +193,14 @@ describe('TaskDrawer tabs', () => {
 
   it('when the panel opens expect the tabs in the agreed order with Details last', async () => {
     await renderDrawer(task({}));
-    expect(tabLabels()).toEqual(['Timeline', 'Criteria', 'Changes', 'Chat', 'Notes', 'Details']);
+    expect(tabLabels()).toEqual([
+      'Timeline',
+      'Agent team',
+      'Criteria',
+      'Changes',
+      'Chat',
+      'Details',
+    ]);
   });
 
   it('when the window was opened on the Log tab expect the timeline shown', async () => {
@@ -239,7 +220,6 @@ describe('TaskDrawer main actions', () => {
     { status: 'running', labels: ['Stop'] },
     { status: 'waiting_quota', labels: ['Stop'] },
     { status: 'awaiting_permission', labels: ['Stop'] },
-    { status: 'awaiting_approval', labels: ['Review criteria'] },
     { status: 'review', labels: ['Changes'] },
     { status: 'failed', labels: ['Retry'] },
     { status: 'stopped', labels: ['Retry'] },
@@ -285,7 +265,6 @@ describe('TaskDrawer main actions', () => {
   it('when a PM task waits with nothing to approve expect Mark done as the main action', async () => {
     await renderDrawer(
       task({
-        workflow: 'pm',
         status: 'awaiting_approval',
         branch: null,
         latestSessionId: null,
@@ -298,9 +277,25 @@ describe('TaskDrawer main actions', () => {
     expect(mainLabels()).toEqual(['Mark done']);
   });
 
+  it('when proposed criteria wait for approval expect Review criteria', async () => {
+    await renderDrawer(
+      task({
+        status: 'awaiting_approval',
+        latestSessionId: null,
+        pmQuestion: { kind: 'spec', message: 'Approve these criteria?' },
+      } as Partial<TaskDetail>),
+    );
+    expect(mainLabels()).toEqual(['Review criteria']);
+  });
+
   it('when a session exists expect Chat beside the main action', async () => {
-    await renderDrawer(task({ status: 'pending' }));
+    await renderDrawer(task({ status: 'pending' }), { initialTab: 'changes' });
     expect(mainLabels()).toEqual(['Start', 'Chat']);
+  });
+
+  it('when a session exists expect the panel to open on the PM chat', async () => {
+    await renderDrawer(task({ status: 'pending' }));
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Chat');
   });
 });
 
@@ -330,7 +325,7 @@ describe('TaskDrawer More menu', () => {
   });
 
   it('when a task in review opens More expect Run again among its items', async () => {
-    await renderDrawer(task({ status: 'review', lastReview: null }));
+    await renderDrawer(task({ status: 'review' }));
     await openMore();
     expect(menuLabels()).toContain('Run again');
   });
@@ -348,7 +343,8 @@ describe('TaskDrawer More menu', () => {
   });
 
   it('when a running task opens More expect no Delete in it', async () => {
-    await renderDrawer(task({ status: 'running' }));
+    // Its worktree's cache cleanup is what puts a More menu on a running task.
+    await renderDrawer(task({ status: 'running', worktreePath: '/tmp/worktree-1' }));
     await openMore();
     expect(container.querySelector('.task-menu-pop')?.textContent).not.toContain('Delete');
   });
@@ -446,7 +442,6 @@ describe('TaskCard', () => {
 it('renders the PM note and permission controls for a forwarded PM permission', async () => {
   await renderDrawer(
     task({
-      workflow: 'pm',
       status: 'awaiting_permission',
       permissionRequests: [
         {
@@ -471,12 +466,12 @@ it('renders the PM note and permission controls for a forwarded PM permission', 
 
 describe('TaskDrawer events', () => {
   it('when opened on the timeline expect no event request', async () => {
-    await renderDrawer(task({ workflow: 'pm' }));
+    await renderDrawer(task({}));
     expect(api.events).not.toHaveBeenCalled();
   });
 
   it('when opened on the team tab expect the events requested', async () => {
-    await renderDrawer(task({ workflow: 'pm' }), { initialTab: 'team' });
+    await renderDrawer(task({}), { initialTab: 'team' });
     expect(api.events).toHaveBeenCalledWith(1, 0);
   });
 });

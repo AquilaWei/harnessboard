@@ -13,18 +13,16 @@ interface Props {
 
 /**
  * Asks what should change before a draft is planned again. An in-app dialog, because the
- * desktop app's Electron throws on `window.prompt`. A task with a spec file needs a change
- * to plan against; a loop task may reopen its plan without one.
+ * desktop app's Electron throws on `window.prompt`. The change is optional: without one the
+ * PM discusses the agreed spec again from where it stands.
  */
 export function PlanChangeDialog({ task, onSubmit, onClose }: Props) {
   const { t } = useTranslation();
   const [message, setMessage] = useState('');
-  const required = !!task.specFile;
-  const blocked = required && !message.trim();
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!blocked) onSubmit(message.trim() || undefined);
+    onSubmit(message.trim() || undefined);
   };
 
   return (
@@ -44,7 +42,7 @@ export function PlanChangeDialog({ task, onSubmit, onClose }: Props) {
             rows={5}
             autoFocus
             value={message}
-            placeholder={t(required ? 'planChange.required' : 'planChange.optional')}
+            placeholder={t('planChange.optional')}
             onChange={(e) => setMessage(e.target.value)}
           />
         </label>
@@ -52,7 +50,7 @@ export function PlanChangeDialog({ task, onSubmit, onClose }: Props) {
           <button type="button" className="btn" onClick={onClose}>
             {t('planChange.cancel')}
           </button>
-          <button type="submit" className="btn primary" disabled={blocked}>
+          <button type="submit" className="btn primary">
             {t('planChange.send')}
           </button>
         </div>

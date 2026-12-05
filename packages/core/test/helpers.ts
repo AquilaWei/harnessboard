@@ -172,7 +172,7 @@ export function writeScenario(dir: string, sessions: unknown[][][]): string {
 }
 
 /**
- * Stands in for CLIs like `codex exec` or `gemini -p`: the prompt is an argument, stdin is
+ * Stands in for CLIs like `codex exec`: the prompt is an argument, stdin is
  * not read, and the CLI picks the session id. Output is parsed as Claude stream-json.
  */
 export class PromptArgAdapter implements AgentAdapter {
@@ -182,7 +182,6 @@ export class PromptArgAdapter implements AgentAdapter {
     midTurnInput: false,
     sessionIds: 'agent',
     permissionPrompts: false,
-    readOnlyGit: true,
     effort: false,
   };
   private readonly parser = new ClaudeCodeAdapter(FAKE_CLAUDE);
@@ -211,10 +210,59 @@ export class PromptArgAdapter implements AgentAdapter {
   }
 }
 
-/** Seed a pre-discussion-flow record for existing execution lifecycle scenarios.
- * These fixtures test historical tasks; new task onboarding uses createTask directly.
+/** A call of the PM's managed tool `name`; `dispatch` gets a ready plan and a shared workspace. */
+export const pmTool = (name: string, args: Record<string, unknown> = {}) => ({
+  __pm: {
+    name,
+    arguments: name === 'dispatch' ? { plan: DISPATCH_PLAN, workspace: 'shared', ...args } : args,
+  },
+});
+
+/** The PM sends one editing worker to implement the greeting, then waits for it. */
+export const pmDispatchAndWait = () => [
+  pmTool('dispatch', {
+    agentId: 'claude',
+    goal: 'Implement greeting',
+    acceptance: 'Greeting works',
+    scope: 'greeting.txt',
+    access: 'edit',
+  }),
+  pmTool('wait'),
+];
+
+/** The PM accepts the delivered work at the current HEAD, which moves the task to review. */
+export const pmAccept = () =>
+  pmTool('accept', {
+    head: '$head',
+    architecture: 'Inspected the committed diff and surrounding code.',
+    functionality: 'Greeting matches the approved criterion.',
+    verification: 'Inspected worker test evidence.',
+    summary: 'Greeting complete.',
+  });
+
+/** One session of one turn: `init`, the given lines, then a successful result. */
+export const oneTurn = (sessionId: string, ...lines: unknown[]): unknown[][] => [
+  [init(sessionId), ...lines, assistantText('Step complete', 100), result('Step complete')],
+];
+
+/** The secretary passes a worker's delivery on to the PM. */
+export const secretaryEscalation = () =>
+  oneTurn('secretary-thread', pmTool('escalate_pm', { message: 'Worker needs direct PM review.' }));
+
+/**
+ * The sessions that take an approved task to review: the PM dispatches a worker, the worker
+ * runs `workerLines` (its own `init` first), the secretary escalates its delivery and the PM
+ * accepts. `workerLines` must leave the worktree clean.
  */
-export async function createHistoricalTask(
+export const toReview = (...workerLines: unknown[]): unknown[][][] => [
+  oneTurn('pm-thread', ...pmDispatchAndWait()),
+  [workerLines],
+  secretaryEscalation(),
+  oneTurn('pm-thread', pmAccept()),
+];
+
+/** Creates a draft the PM has not planned yet, as the board does before "Plan the spec". */
+export async function createDraft(
   harness: import('../src/harness.js').Harness,
   input: import('@harnessboard/shared').CreateTaskInput,
 ): Promise<import('@harnessboard/shared').Task> {
@@ -223,18 +271,33 @@ export async function createHistoricalTask(
       input: import('@harnessboard/shared').CreateTaskInput,
     ): Promise<import('@harnessboard/shared').Task>;
   };
-  const task = await factory.createDraft({ ...input, workflow: 'legacy' });
-  harness.store.updateTask(task.id, {
-    confirmPlan: input.confirmPlan ?? (input.mode === 'loop' || !input.acceptance),
-  });
-  if (!harness.store.getTask(task.id)!.confirmPlan && !input.queue) {
-    // A paused historical execution has no new-task onboarding to repeat.
-    return harness.store.updateTask(task.id, { status: 'stopped' });
-  }
-  if (input.queue) {
-    const queued = harness.store.updateTask(task.id, { status: 'queued' });
-    harness.tick();
-    return queued;
-  }
-  return harness.store.getTask(task.id)!;
+  return factory.createDraft(input);
+}
+
+/** The PM's spec turn: it proposes acceptance criteria and waits for the user to approve them. */
+export const pmSpec = (...before: unknown[]) =>
+  oneTurn(
+    'pm-thread',
+    ...before,
+    pmTool('propose_spec', { criteria: '- prints hi', message: 'Build the greeting.' }),
+  );
+
+/**
+ * Creates a task whose acceptance criteria are already approved, as if the user had agreed
+ * them with the PM, so the next session is the PM's first working turn. With `queue` the
+ * task is queued and the scheduler ticked; otherwise it is left stopped.
+ */
+export async function createApprovedTask(
+  harness: import('../src/harness.js').Harness,
+  input: import('@harnessboard/shared').CreateTaskInput & { queue?: boolean },
+): Promise<import('@harnessboard/shared').Task> {
+  const task = await createDraft(harness, input);
+  const criteria = input.acceptance ?? '- the greeting works';
+  harness.store.appendEvent(task.id, null, 'criteria_approved', { criteria });
+  harness.store.appendEvent(task.id, null, 'pm_answered', { approved: criteria });
+  harness.store.updateTask(task.id, { acceptance: criteria, confirmPlan: false });
+  if (!input.queue) return harness.store.updateTask(task.id, { status: 'stopped' });
+  const queued = harness.store.updateTask(task.id, { status: 'queued' });
+  harness.tick();
+  return queued;
 }

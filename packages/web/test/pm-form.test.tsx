@@ -32,7 +32,7 @@ beforeEach(async () => {
   api.agents.mockResolvedValue([
     { id: 'claude', profile: { provider: 'claude-code' }, ok: true },
     { id: 'codex', profile: { provider: 'codex' }, ok: true },
-    { id: 'gemini', profile: { provider: 'gemini' }, ok: true },
+    { id: 'boxed', profile: { provider: 'codex', sandbox: 'docker' }, ok: true },
   ]);
   api.agentModels.mockResolvedValue([
     { id: 'gpt-5.5', name: 'GPT 5.5', efforts: [] },
@@ -71,7 +71,6 @@ it('sends the explicitly selected cross-platform worker model pool', async () =>
   await act(async () => add.click());
   await act(async () => container.querySelector('form')!.requestSubmit());
   expect(api.createTask.mock.calls[0]![0]).toMatchObject({
-    workflow: 'pm',
     pm: {
       workers: [
         { agentId: 'claude', models: [null] },
@@ -81,14 +80,14 @@ it('sends the explicitly selected cross-platform worker model pool', async () =>
   });
 });
 
-it('offers Gemini as a worker while keeping PM transport choices supported', () => {
+it('offers a Docker profile as a worker but not as the PM', () => {
   const pm = [...container.querySelectorAll('label.field')]
     .find((label) => label.querySelector('span')?.textContent === 'PM profile')!
     .querySelector('select')!;
   expect([...pm.options].map((option) => option.value)).toEqual(['claude', 'codex']);
   expect(
     [...container.querySelectorAll('label.check')].map((label) => label.textContent),
-  ).toContain('gemini · gemini');
+  ).toContain('boxed · codex');
 });
 
 it('removes fixed-role and mode controls from task creation', () => {

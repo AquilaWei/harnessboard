@@ -144,10 +144,6 @@ export class DockerSandbox implements AgentAdapter {
     if (gitDir) args.push(...bind(gitDir, access === 'readOnly'));
     for (const file of config) args.push(...bind(file, false));
     for (const dir of readableDirs) args.push(...bind(dir, true));
-    for (const dir of this.inner.containerEmptyDirs?.(access) ?? []) {
-      // Mode 0555 on a root-owned tmpfs: the agent, which is not root, can not fill it.
-      args.push('--mount', `type=tmpfs,target=${dir},tmpfs-mode=0555`);
-    }
     return args;
   }
 }

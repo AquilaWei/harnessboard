@@ -44,16 +44,13 @@ export interface SessionSpec {
    * checks that do not change files, such as the task's verify command.
    */
   allowedTools: string[];
-  /** Turns off the CLI's permission checks; only honoured for `edit` sessions. */
-  skipPermissions: boolean;
   /**
    * Ask the harness about tools outside `allowedTools` instead of refusing them; only for
-   * `edit` sessions of a CLI with `permissionPrompts`, and ignored with `skipPermissions`.
+   * `edit` sessions of a CLI with `permissionPrompts`.
    */
   askPermission: boolean;
   /**
-   * Directories outside `cwd` the session must be able to read, such as the review
-   * evidence of a reviewer without `readOnlyGit`. Absent or empty for none.
+   * Directories outside `cwd` the session must be able to read. Absent or empty for none.
    */
   readableDirs?: string[];
 }
@@ -96,12 +93,6 @@ export interface AgentCapabilities {
    * for {@link AgentAdapter.encodePermissionReply}. Without it such tools are refused.
    */
   permissionPrompts: boolean;
-  /**
-   * A `readOnly` session can still run `git log`, `git diff` and `git status`. Without it a
-   * reviewer could not see the work it judges, so the harness runs those commands itself and
-   * puts their output in the reviewer's prompt.
-   */
-  readOnlyGit: boolean;
   /**
    * The CLI takes a reasoning effort for a session ({@link SessionSpec.effort}). Without it
    * no effort is offered for the profile and a given one is not passed on.
@@ -167,11 +158,6 @@ export interface AgentAdapter {
    * mounts the ones that exist. Absent: none.
    */
   configPaths?(access: SessionAccess): string[];
-  /**
-   * Folders a Docker sandbox replaces with an empty one that the agent can not write to,
-   * because whatever an image puts there would loosen a session with `access`. Absent: none.
-   */
-  containerEmptyDirs?(access: SessionAccess): string[];
   /**
    * Checked before a session is started, so a task fails with this error instead of
    * running somewhere it should not; the Docker sandbox rejects when docker can not run.

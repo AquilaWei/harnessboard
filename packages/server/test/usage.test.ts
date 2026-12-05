@@ -9,18 +9,23 @@ const newTask = {
   repoPath: '/repo',
   baseRef: 'main',
   workspace: 'worktree' as const,
-  mode: 'single' as const,
   verifyCommand: null,
   acceptance: null,
   confirmPlan: false,
-  agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+  agents: { implementer: 'claude' },
+  pm: {
+    agentId: 'claude',
+    model: null,
+    effort: null,
+    workers: [{ agentId: 'claude', models: [null] }],
+  },
   contextPolicy: { size: 'small' as const },
-  permission: { allowedTools: [], skipPermissions: false },
+  permission: { allowedTools: [] },
 };
 
 /** One run's record: the conversation's totals on one model. */
 const run = (durationMs: number, input: number, output: number, costUsd: number) => ({
-  role: 'implementer',
+  role: 'worker',
   agentId: 'claude',
   durationMs,
   usage: {
@@ -35,8 +40,8 @@ let id: number;
 beforeEach(() => {
   store = new Store(':memory:');
   id = store.createTask(newTask).id;
-  store.startSession('s1', id, 'implementer', 'claude', 's1', 1_000);
-  store.startSession('s2', id, 'reviewer', 'claude', 's2', 5_000);
+  store.startSession('s1', id, 'pm', 'claude', 's1', 1_000);
+  store.startSession('s2', id, 'worker', 'claude', 's2', 5_000);
   store.endSession('s2', 'completed', 9_000);
 });
 

@@ -118,17 +118,18 @@ const reachable = (page: Page, selector: string) =>
 
 const fiveRequests = () => task({ permissionRequests: [1, 2, 3, 4, 5].map(request) });
 
-const longFindings = () =>
+const longReport = () =>
   task({
     status: 'review',
-    lastReview: {
-      agentId: 'codex',
-      verdict: 'changes',
-      round: 1,
-      findings: Array.from({ length: 40 }, (_, i) => `- Point ${i + 1}: this needs fixing.`).join(
+    pmAcceptance: {
+      head: 'head',
+      summary: Array.from({ length: 40 }, (_, i) => `- Point ${i + 1}: this was checked.`).join(
         '\n',
       ),
-    } as TaskDetail['lastReview'],
+      architecture: 'Architecture inspected',
+      functionality: 'Features verified',
+      verification: 'Test evidence checked',
+    },
   });
 
 describe.skipIf(!browser)('task panel on a 390×844 phone', () => {
@@ -151,20 +152,20 @@ describe.skipIf(!browser)('task panel on a 390×844 phone', () => {
   });
 });
 
-// Findings are capped at 420px (`.markdown.reply`), so they overflow only a small phone.
+// A long PM completion report overflows only a small phone.
 describe.skipIf(!browser)('task panel on a 375×667 phone', () => {
-  it('lets the actions below long review findings be scrolled to', async () => {
-    const page = await phone(await drawerHtml(longFindings()), 375, 667);
+  it('lets the actions below a long completion report be scrolled to', async () => {
+    const page = await phone(await drawerHtml(longReport()), 375, 667);
     expect(await reachable(page, '.drawer-head .actions button')).toBe(true);
   });
 
-  it('keeps the tabs on screen below long review findings', async () => {
-    const page = await phone(await drawerHtml(longFindings()), 375, 667);
+  it('keeps the tabs on screen below a long completion report', async () => {
+    const page = await phone(await drawerHtml(longReport()), 375, 667);
     expect(await reachable(page, '.drawer .tab')).toBe(true);
   });
 
-  it('keeps part of the body on screen below long review findings', async () => {
-    const page = await phone(await drawerHtml(longFindings()), 375, 667);
+  it('keeps part of the body on screen below a long completion report', async () => {
+    const page = await phone(await drawerHtml(longReport()), 375, 667);
     const visible = await page
       .locator('.drawer-body')
       .evaluate((el) => window.innerHeight - el.getBoundingClientRect().top);
@@ -173,23 +174,15 @@ describe.skipIf(!browser)('task panel on a 375×667 phone', () => {
 });
 
 it('hides the legacy handoff tab for PM tasks', async () => {
-  const html = await drawerHtml(task({ workflow: 'pm', latestSessionId: 's1' }));
+  const html = await drawerHtml(task({ latestSessionId: 's1' }));
   const container = document.createElement('div');
   container.innerHTML = html;
   expect(container.querySelector('[role="tablist"]')?.textContent).not.toContain('Notes');
 });
 
-it('keeps handoff history available for legacy tasks', async () => {
-  const html = await drawerHtml(task({ latestSessionId: 's1' }));
-  const container = document.createElement('div');
-  container.innerHTML = html;
-  expect(container.querySelector('[role="tablist"]')?.textContent).toContain('Notes');
-});
-
 it('shows the PM completion report while waiting for user review', async () => {
   const html = await drawerHtml(
     task({
-      workflow: 'pm',
       status: 'review',
       pmAcceptance: {
         head: 'head',
@@ -212,7 +205,7 @@ it('shows the PM completion report while waiting for user review', async () => {
 });
 
 it('offers completion for an idle PM task waiting for user confirmation', async () => {
-  const html = await drawerHtml(task({ workflow: 'pm', status: 'awaiting_approval' }));
+  const html = await drawerHtml(task({ status: 'awaiting_approval' }));
   const container = document.createElement('div');
   container.innerHTML = html;
   expect(container.querySelector('.actions')?.textContent).toContain('Mark done');
@@ -221,7 +214,6 @@ it('offers completion for an idle PM task waiting for user confirmation', async 
 it('keeps PM operations visible while waiting for an ordinary answer', async () => {
   const html = await drawerHtml(
     task({
-      workflow: 'pm',
       status: 'awaiting_approval',
       branch: 'task/1',
       baseRef: 'main',

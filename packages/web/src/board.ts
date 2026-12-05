@@ -95,8 +95,8 @@ export type TaskAction = 'queue' | 'stop' | 'complete' | 'plan' | 'pend' | 'draf
 
 /**
  * The one button a card offers, if any. `review` opens the task on its changes,
- * `approvePlan` on its proposed plan, `approveCriteria` on its proposed acceptance
- * criteria, `answerPermission` on the tool use it waits on.
+ * `approveCriteria` on its proposed acceptance criteria, `answerPermission` on the tool
+ * use it waits on.
  */
 export type PrimaryAction =
   | 'plan'
@@ -105,14 +105,12 @@ export type PrimaryAction =
   | 'review'
   | 'retry'
   | 'resume'
-  | 'approvePlan'
   | 'approveCriteria'
   | 'answerPermission'
   | 'answerPm';
 
 export function primaryAction(task: TaskView): PrimaryAction | null {
   if (
-    task.workflow === 'pm' &&
     task.pmQuestion?.kind === 'question' &&
     ['running', 'awaiting_approval'].includes(task.status)
   )
@@ -129,7 +127,7 @@ export function primaryAction(task: TaskView): PrimaryAction | null {
     case 'review':
       return 'review';
     case 'awaiting_approval':
-      return task.mode === 'single' ? 'approveCriteria' : 'approvePlan';
+      return 'approveCriteria';
     case 'awaiting_permission':
       return 'answerPermission';
     case 'paused_safety':

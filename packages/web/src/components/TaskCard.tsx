@@ -46,7 +46,6 @@ export function TaskCard({
         onAction('stop');
         return;
       case 'review':
-      case 'approvePlan':
       case 'approveCriteria':
       case 'answerPermission':
       case 'answerPm':
@@ -89,7 +88,6 @@ export function TaskCard({
               `status.${task.deferred && task.status === 'awaiting_approval' ? 'specApproval' : task.deferred && ['queued', 'running'].includes(task.status) ? 'discussing' : task.status}`,
             )}
           </span>
-          {task.mode === 'loop' && <span className="badge">{t('loop.badge')}</span>}
           {task.workspace === 'base' && (
             <span className="badge" title={t('card.onBaseHint')}>
               {t('card.onBase', { base: task.baseRef })}
@@ -98,20 +96,9 @@ export function TaskCard({
         </span>
       </button>
       <Description task={task} collapsible={false} />
-      {task.status === 'running' && task.activity?.phase !== 'verifying' && (
-        <ContextMeter context={task.context} />
-      )}
+      {task.status === 'running' && <ContextMeter context={task.context} />}
       <div className="card-foot">
-        <span className="card-meta">
-          {task.loop && (
-            <span>
-              ✓ {t('card.features', { verified: task.loop.verified, total: task.loop.total })}
-            </span>
-          )}
-          {task.agents.reviewer && (
-            <span>👁 {t('card.reviewer', { agent: task.agents.reviewer })}</span>
-          )}
-        </span>
+        <span className="card-meta"></span>
         {primary && (
           <button
             type="button"

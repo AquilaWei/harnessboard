@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PmWork, Task } from '@harnessboard/shared';
 import { defaultConfig } from '../src/config.js';
 import { PmWorkflow, pmWork } from '../src/pm.js';
-import type { PmHost, PmSessionPlan } from '../src/pm.js';
+import type { PmHost } from '../src/pm.js';
+import type { SessionPlan } from '../src/session-plan.js';
 import type { SessionOutcome } from '../src/runner.js';
 import { Store } from '../src/store.js';
 import { DISPATCH_PLAN, makeRepo, tempDir } from './helpers.js';
@@ -35,7 +36,7 @@ let controller: AbortController;
 let pmActions: (() => Promise<void>)[];
 let pmRuns: number;
 /** One entry per worker turn, in start order. */
-let turns: { plan: PmSessionPlan; signal: AbortSignal; finish: () => void }[];
+let turns: { plan: SessionPlan; signal: AbortSignal; finish: () => void }[];
 let running: Promise<void>;
 
 beforeEach(() => {
@@ -50,20 +51,18 @@ beforeEach(() => {
     repoPath: repo,
     baseRef: 'main',
     workspace: 'base',
-    workflow: 'pm',
     pm: {
       agentId: 'claude',
       model: null,
       effort: null,
       workers: [{ agentId: 'claude', models: [null] }],
     },
-    mode: 'single',
     verifyCommand: null,
     acceptance: '- inspect',
     confirmPlan: true,
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    permission: { allowedTools: [] },
+    agents: { implementer: 'claude' },
   });
   task = store.updateTask(task.id, { worktreePath: repo });
   store.appendEvent(task.id, null, 'criteria_approved', { criteria: task.acceptance });

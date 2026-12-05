@@ -4,7 +4,8 @@ import type { Task } from '@harnessboard/shared';
 import { defaultConfig } from '../src/config.js';
 import { PmWorkflow, pmWork } from '../src/pm.js';
 import { Secretary } from '../src/pm-secretary.js';
-import type { PmHost, PmSessionPlan } from '../src/pm.js';
+import type { PmHost } from '../src/pm.js';
+import type { SessionPlan } from '../src/session-plan.js';
 import type { SessionOutcome } from '../src/runner.js';
 import { Store } from '../src/store.js';
 import { DISPATCH_PLAN, makeRepo, tempDir } from './helpers.js';
@@ -58,7 +59,6 @@ beforeEach(() => {
     repoPath: repo,
     baseRef: 'main',
     workspace: 'base',
-    workflow: 'pm',
     pm: {
       agentId: 'claude',
       model: null,
@@ -66,13 +66,12 @@ beforeEach(() => {
       workers: [{ agentId: 'claude', models: [null] }],
       dispatchPolicy: { strategy: 'costFirst', maxWorkers: 6, maxExtraTokenRatio: 0.2 },
     },
-    mode: 'single',
     verifyCommand: null,
     acceptance: '- inspect',
     confirmPlan: true,
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    permission: { allowedTools: [] },
+    agents: { implementer: 'claude' },
   });
   task = store.updateTask(task.id, { worktreePath: repo });
   store.appendEvent(task.id, null, 'criteria_approved', { criteria: task.acceptance });
@@ -89,7 +88,7 @@ beforeEach(() => {
       // The watchdog has its own tests; keep its clocks out of these.
       pmWatchdog: { ...defaultConfig({}).pmWatchdog, idleMinutes: 10_000, defaultMinutes: 10_000 },
     },
-    run: vi.fn(async (_task, plan: PmSessionPlan, sessionId, signal) => {
+    run: vi.fn(async (_task, plan: SessionPlan, sessionId, signal) => {
       if (plan.role === 'pm') {
         pmPrompts.push(plan.prompt);
         await pmActions[pmPrompts.length - 1]?.();
@@ -358,7 +357,16 @@ it('wakes the PM for every result at once while the secretary has failed', async
 it('wakes the PM for every result at once when no secretary can be appointed', async () => {
   host.config = {
     ...host.config,
-    agents: { ...host.config.agents, gem: { provider: 'gemini', command: 'gemini', model: null } },
+    agents: {
+      ...host.config.agents,
+      gem: {
+        provider: 'codex',
+        command: 'codex',
+        model: null,
+        sandbox: 'docker',
+        sandboxImage: 'agents:1',
+      },
+    },
   };
   store.updateTask(task.id, {
     pm: { ...task.pm!, workers: [{ agentId: 'gem', models: [null] }] },

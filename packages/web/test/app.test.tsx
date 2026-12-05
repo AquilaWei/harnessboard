@@ -20,16 +20,12 @@ const task = {
   id: 1,
   title: 'Write the docs',
   status: 'backlog',
-  mode: 'single',
-  agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+  agents: { implementer: 'claude' },
   activity: null,
   context: null,
-  loop: null,
-  lastReview: null,
-  reviewPending: false,
   lastNotice: null,
-  plan: null,
   criteria: null,
+  acceptance: null,
   permissionRequests: [],
   resumeAt: null,
   verifyCommand: null,
@@ -44,7 +40,7 @@ let reauth = false;
 let title = 'Write the docs';
 /** The status `/api/tasks` answers with. */
 let status = 'backlog';
-/** Other fields `/api/tasks` answers with, e.g. a loop task's progress. */
+/** Other fields `/api/tasks` answers with, e.g. agreed criteria. */
 let fields: Partial<TaskView> = {};
 /** The bodies the board sent to plan task 1, oldest first. */
 let planned: unknown[] = [];
@@ -70,6 +66,7 @@ const server = (url: string) => {
       status: 401,
     });
   if (url === '/api/tasks') return Response.json([{ ...task, title, status, ...fields }]);
+  if (url === '/api/legacy-tasks') return Response.json([]);
   // The task panel's event and timeline lists, empty; its other reads stay null (loading).
   if (/^\/api\/tasks\/1\/(events|timeline)\b/.test(url)) return Response.json([]);
   if (url === '/api/status')
@@ -399,9 +396,9 @@ describe('planning a draft again from the desktop app', () => {
     });
   });
 
-  /** Puts the board's task back as a loop draft with an approved plan. */
-  const loopDraft = async () => {
-    fields = { mode: 'loop', loop: { verified: 1, total: 3 } } as Partial<TaskView>;
+  /** Puts the board's task back as a draft whose criteria were agreed. */
+  const agreedDraft = async () => {
+    fields = { acceptance: '- prints hi' } as Partial<TaskView>;
     await reopen();
   };
 
@@ -412,41 +409,39 @@ describe('planning a draft again from the desktop app', () => {
     area.dispatchEvent(new Event('input', { bubbles: true }));
   };
 
-  it('asks what should change in the app instead of a browser prompt for a loop draft', async () => {
-    await loopDraft();
+  it('asks what should change in the app instead of a browser prompt', async () => {
+    await agreedDraft();
     await act(async () => button('Plan the spec').click());
     expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe(
       'What should change in the spec?',
     );
   });
 
-  it('sends the change typed for a loop draft to the planner', async () => {
-    await loopDraft();
+  it('sends the change typed to the PM', async () => {
+    await agreedDraft();
     await act(async () => button('Plan the spec').click());
-    act(() => typeChange('  Split the importer feature  '));
+    act(() => typeChange('  Split the importer  '));
     await act(async () => button('Plan again').click());
-    expect(planned).toEqual([{ message: 'Split the importer feature' }]);
+    expect(planned).toEqual([{ message: 'Split the importer' }]);
   });
 
-  it('plans a loop draft again without a message when the change is left empty', async () => {
-    await loopDraft();
+  it('plans again without a message when the change is left empty', async () => {
+    await agreedDraft();
     await act(async () => button('Plan the spec').click());
     await act(async () => button('Plan again').click());
     expect(planned).toEqual([{}]);
   });
 
   it('does not plan when the dialog is cancelled', async () => {
-    await loopDraft();
+    await agreedDraft();
     await act(async () => button('Plan the spec').click());
     await act(async () => button('Cancel').click());
     expect([planned, container.querySelector('[role="dialog"]')]).toEqual([[], null]);
   });
 
-  it('keeps the send button disabled while a draft with a spec file has no change typed', async () => {
-    fields = { specFile: 'docs/spec.md' } as Partial<TaskView>;
-    await reopen();
+  it('plans a draft without agreed criteria at once, without asking', async () => {
     await act(async () => button('Plan the spec').click());
-    expect(button('Plan again').disabled).toBe(true);
+    expect([planned, container.querySelector('[role="dialog"]')]).toEqual([[{}], null]);
   });
 });
 

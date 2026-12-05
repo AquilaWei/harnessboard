@@ -35,9 +35,6 @@ const en = {
   usageNone: 'usage: not recorded',
   workLine: 'work {id} {status}: expected {expected}, ran {actual} — {goal}',
   workNone: 'none',
-  loopLine: 'features {verified}/{total} verified',
-  verifyPassed: '(last check `{command}` passed)',
-  verifyFailed: '(last check `{command}` failed)',
   agentFound: 'Agent {id}: {command} {version}',
   agentMissing:
     'Warning: agent {id} cannot run {command} ({error}). Its tasks will fail until it works; fix agents.{id}.command in {file} (or HARNESSBOARD_CLAUDE_PATH for claude).',
@@ -52,39 +49,20 @@ const en = {
   effortDefault: '(default {effort})',
   noModelList: 'The CLI of {id} does not list its models; pass any model id it accepts.',
   moreModel: '[more]',
-  sameAsImplementer: '(the implementer)',
-  suggestedVerify: 'Suggested verify command (not active until you approve): {command}',
-  planNext:
-    'Reply with `hb feedback {id} "..."`, or start with `hb approve {id} --verify "<command>"`.',
   criteriaNext:
     'Reply with `hb feedback {id} "..."`, or start with `hb approve {id}` (`--criteria "..."` to approve your own).',
   noCriteria: 'Task {id} has no acceptance criteria.',
-  specChangeFromUser: 'Proposed change to the spec you asked for: {reason}',
-  specChangeFromImplementer: 'The implementer proposes a change to the spec: {reason}',
-  specChangeReply: 'reply:',
-  specChangeCurrent: 'current criteria:',
-  specChangeProposed: 'proposed criteria:',
-  specChangeNoCriteria:
-    'proposed criteria: none in the reply; write them with `hb approve {id} --criteria "..."`',
-  specChangeNext:
-    'Approve with `hb approve {id}` (`--criteria "..."` to approve your own), reply with `hb feedback {id} "..."`, or keep the spec with `hb reject {id}`.',
-  specRevisionWaiting: 'your spec change request waits for the spec author',
   specRevisionRequested:
-    'Task {id} is {status}; the spec author will propose a change for you to approve (see `hb plan {id}`).',
-  autoOn: 'Task {id} allows unlisted tools without asking; dangerous ones still ask.',
-  autoOff: 'Task {id} asks before every tool its rules do not allow.',
+    'Task {id} is {status}; its PM will propose a revised spec for you to approve (see `hb plan {id}`).',
+  noLegacyTasks: 'There are no tasks from the retired kanban or Loop workflows.',
+  legacyNext:
+    'These tasks no longer run. Delete them with `hb legacy --delete`; the database is backed up first.',
+  legacyDeleted: 'Deleted {count} old tasks. The database before the deletion is in {backup}.',
   chatEnded: '(the reply ended: {reason})',
-  chatQueued:
-    'Task {id} is busy; your message will be sent when its current step ends. Cancel it with `hb chat {id} --cancel`.',
-  chatCancelled: 'The pending messages of task {id} were dropped.',
-  chatNoMessage: 'Write a message, or use --cancel to drop the pending ones.',
   merged: 'Task {id} merged into {base} ({commit}); its worktree and branch were removed.',
   mergeConflicts:
     'Task {id} conflicts with {base}. Its agent is resolving these files; review and merge again afterwards:',
-  chatCompacted: '(context compacted: {preTokens} → {postTokens} tokens)',
   criteriaHeading: 'acceptance criteria:',
-  noVerdict: 'no verdict',
-  reviewLine: 'last review by {agent} (round {round}): {verdict}',
 };
 
 type Messages = typeof en;
@@ -121,9 +99,6 @@ const zhTW: Messages = {
   usageNone: '用量：未記錄',
   workLine: '工作 {id} {status}：預估 {expected}，實際執行 {actual} — {goal}',
   workNone: '無',
-  loopLine: 'feature 已驗證 {verified}/{total}',
-  verifyPassed: '（上次驗證 `{command}` 通過）',
-  verifyFailed: '（上次驗證 `{command}` 失敗）',
   agentFound: 'Agent {id}：{command} {version}',
   agentMissing:
     '警告：agent {id} 無法執行 {command}（{error}）。修好之前它的任務都會失敗；請修改 {file} 裡的 agents.{id}.command（claude 也可以設定 HARNESSBOARD_CLAUDE_PATH）。',
@@ -138,38 +113,18 @@ const zhTW: Messages = {
   effortDefault: '（預設 {effort}）',
   noModelList: '{id} 的 CLI 沒有提供模型清單；可以直接指定它接受的任何模型 ID。',
   moreModel: '［更多］',
-  sameAsImplementer: '（執行者）',
-  suggestedVerify: '建議的驗證指令（你確認後才生效）：{command}',
-  planNext:
-    '用 `hb feedback {id} "..."` 回覆意見，或用 `hb approve {id} --verify "<指令>"` 確認開工。',
   criteriaNext:
     '用 `hb feedback {id} "..."` 回覆意見，或用 `hb approve {id}` 確認開工（加 `--criteria "..."` 改用你自己寫的標準）。',
   noCriteria: '任務 {id} 沒有驗收標準。',
-  specChangeFromUser: '依照你的要求提出的規格修改：{reason}',
-  specChangeFromImplementer: '實作者提議修改規格：{reason}',
-  specChangeReply: '回覆：',
-  specChangeCurrent: '目前的驗收標準：',
-  specChangeProposed: '提議的驗收標準：',
-  specChangeNoCriteria:
-    '提議的驗收標準：回覆裡沒有；請用 `hb approve {id} --criteria "..."` 自己寫下',
-  specChangeNext:
-    '用 `hb approve {id}` 確認修改（加 `--criteria "..."` 改用你自己寫的標準），用 `hb feedback {id} "..."` 回覆意見，或用 `hb reject {id}` 維持原規格。',
-  specRevisionWaiting: '你要求的規格修改正在等規格撰寫者處理',
   specRevisionRequested:
-    '任務 {id} 現在是 {status}；規格撰寫者會提出修改，等你確認（用 `hb plan {id}` 查看）。',
-  autoOn: '任務 {id} 會自動允許規則外的工具；危險的仍會詢問。',
-  autoOff: '任務 {id} 遇到規則外的工具都會先詢問。',
+    '任務 {id} 現在是 {status}；它的 PM 會提出修改後的規格，等你確認（用 `hb plan {id}` 查看）。',
+  noLegacyTasks: '沒有舊版看板或 Loop 流程的任務。',
+  legacyNext: '這些任務已經不會再執行。用 `hb legacy --delete` 刪除；刪除前會先備份資料庫。',
+  legacyDeleted: '已刪除 {count} 個舊任務。刪除前的資料庫備份在 {backup}。',
   chatEnded: '（回覆中斷：{reason}）',
-  chatQueued:
-    '任務 {id} 正在忙，訊息會在目前這個階段結束後送出。要取消請用 `hb chat {id} --cancel`。',
-  chatCancelled: '任務 {id} 待送出的訊息已取消。',
-  chatNoMessage: '請寫下訊息，或用 --cancel 取消待送出的訊息。',
   merged: '任務 {id} 已合併到 {base}（{commit}），它的 worktree 和分支已移除。',
   mergeConflicts: '任務 {id} 和 {base} 有衝突。agent 正在解決以下檔案，完成並審核後再合併一次：',
-  chatCompacted: '（上下文已壓縮：{preTokens} → {postTokens} tokens）',
   criteriaHeading: '驗收標準：',
-  noVerdict: '沒有結論',
-  reviewLine: '最近一次審查：{agent}（第 {round} 輪）：{verdict}',
 };
 
 function detectLocale(env: NodeJS.ProcessEnv): Messages {

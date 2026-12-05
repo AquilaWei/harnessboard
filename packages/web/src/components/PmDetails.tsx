@@ -37,8 +37,7 @@ export function PmDetails({
   const save = async () => {
     if (!choice) return;
     try {
-      if (task.workflow === 'pm') await api.setPm(task.id, choice);
-      else await api.convertToPm(task.id, choice);
+      await api.setPm(task.id, choice);
       setChoice(null);
       onSaved();
     } catch (err) {
@@ -47,8 +46,8 @@ export function PmDetails({
   };
   return (
     <section>
-      {showUsage && task.workflow === 'pm' && <PmAgentUsage task={task} />}
-      {task.workflow === 'pm' && task.status !== 'review' && task.pmAcceptance && (
+      {showUsage && <PmAgentUsage task={task} />}
+      {task.status !== 'review' && task.pmAcceptance && (
         <details>
           <summary>{t('pm.accepted')}</summary>
           <p>
@@ -67,7 +66,7 @@ export function PmDetails({
       )}
       {idle && !choice && (
         <button className="btn small" onClick={edit}>
-          {t(task.workflow === 'pm' ? 'rules.edit' : 'pm.convert')}
+          {t('rules.edit')}
         </button>
       )}
       {choice && agents && (

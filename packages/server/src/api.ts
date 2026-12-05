@@ -18,7 +18,6 @@ import {
 import type { TailscaleStartResult, TailscaleState } from '@harnessboard/core';
 import type { EditableSettings, Harness } from '@harnessboard/core';
 import type {
-  AgentsUpdate,
   CreateTaskInput,
   DeletedTask,
   HarnessEvent,
@@ -48,7 +47,7 @@ import {
 } from './push.js';
 import type { PushSender, VapidKeys } from './push.js';
 import type { Sessions } from './session.js';
-import { chatTranscript, latestSnapshot, planView, taskView, timeline } from './views.js';
+import { chatTranscript, taskView, timeline } from './views.js';
 
 /** A device cookie lasts a year; revoking the device ends it sooner. */
 const DEVICE_COOKIE_MAX_AGE_S = 365 * 24 * 60 * 60;
@@ -277,6 +276,10 @@ export function createApi(
 
   app.get('/tasks', (c) => c.json(harness.store.listTasks().map((t) => taskView(t, harness))));
 
+  // Tasks of the retired kanban and Loop workflows, until the user confirms deleting them.
+  app.get('/legacy-tasks', (c) => c.json(harness.legacyTasks()));
+  app.delete('/legacy-tasks', async (c) => c.json({ backup: await harness.deleteLegacyTasks() }));
+
   app.post('/tasks', async (c) => {
     const task = await harness.createTask(await c.req.json<CreateTaskInput>());
     return c.json(view(task.id), 201);
@@ -290,7 +293,6 @@ export function createApi(
       ...task,
       sessions: harness.store.listSessions(id),
       implementerSessionId: harness.implementerSessionId(id),
-      features: latestSnapshot(harness.store, id)?.features ?? null,
     });
   });
 
@@ -335,44 +337,6 @@ export function createApi(
     return c.json(harness.setContextPolicy(taskId(c), body));
   });
 
-  app.put('/tasks/:id/agents', async (c) => {
-    const body = await c.req.json<Record<string, unknown>>();
-    const update: AgentsUpdate = {};
-    if (typeof body.implementer === 'string') update.implementer = body.implementer;
-    if (typeof body.implementerFallback === 'string' || body.implementerFallback === null)
-      update.implementerFallback = body.implementerFallback;
-    if (typeof body.reviewer === 'string' || body.reviewer === null)
-      update.reviewer = body.reviewer;
-    if (typeof body.spec === 'string' || body.spec === null) update.spec = body.spec;
-    if (typeof body.tester === 'string' || body.tester === null) update.tester = body.tester;
-    if (typeof body.designer === 'string' || body.designer === null)
-      update.designer = body.designer;
-    for (const key of [
-      'implementerModel',
-      'implementerFallbackModel',
-      'reviewerModel',
-      'specModel',
-      'testerModel',
-      'designerModel',
-      'implementerEffort',
-      'implementerFallbackEffort',
-      'reviewerEffort',
-      'specEffort',
-      'testerEffort',
-      'designerEffort',
-    ] as const) {
-      const value = body[key];
-      if (typeof value === 'string' || value === null) update[key] = value;
-    }
-    return c.json(harness.setAgents(taskId(c), update));
-  });
-
-  app.put('/tasks/:id/auto-approve', async (c) => {
-    const { on } = await c.req.json<{ on?: unknown }>();
-    if (typeof on !== 'boolean') throw new Error('send { "on": true } or { "on": false }');
-    return c.json(harness.setAutoApprove(taskId(c), on));
-  });
-
   app.delete('/tasks/:id/approval-rules/:ruleId', (c) => {
     return c.json(harness.revokeApprovalRule(taskId(c), c.req.param('ruleId')));
   });
@@ -386,9 +350,6 @@ export function createApi(
   });
 
   app.put('/tasks/:id/pm', async (c) => c.json(harness.setPm(taskId(c), await c.req.json())));
-  app.post('/tasks/:id/pm/convert', async (c) =>
-    c.json(harness.convertToPm(taskId(c), await c.req.json())),
-  );
 
   app.post('/tasks/:id/queue', (c) => c.json(harness.queueTask(taskId(c))));
   app.post('/tasks/:id/plan', async (c) => {
@@ -421,23 +382,10 @@ export function createApi(
     return c.json(harness.store.listEvents(taskId(c), after));
   });
 
-  app.get('/tasks/:id/plan', (c) => {
-    const id = taskId(c);
-    const task = harness.store.getTask(id);
-    if (!task) return c.json({ error: `task ${id} not found` }, 404);
-    return c.json(planView(task, harness.store));
-  });
   app.post('/tasks/:id/plan/feedback', async (c) => {
     const { message } = await c.req.json<{ message: string }>();
     return c.json(harness.planFeedback(taskId(c), message ?? ''));
   });
-  app.post('/tasks/:id/plan/approve', async (c) => {
-    const body = await c.req.json<{ verifyCommand?: string }>().catch(() => ({}));
-    return c.json(
-      harness.approvePlan(taskId(c), (body as { verifyCommand?: string }).verifyCommand),
-    );
-  });
-
   app.post('/tasks/:id/criteria/approve', async (c) => {
     const body = await c.req.json<{ criteria?: string }>().catch(() => ({}));
     return c.json(harness.approveCriteria(taskId(c), (body as { criteria?: string }).criteria));
@@ -447,20 +395,16 @@ export function createApi(
     const { message } = await c.req.json<{ message: string }>();
     return c.json(harness.requestSpecRevision(taskId(c), message ?? ''));
   });
-  app.post('/tasks/:id/spec-change/reject', (c) => c.json(harness.rejectSpecChange(taskId(c))));
 
   app.get('/tasks/:id/chat', (c) => c.json(chatTranscript(taskId(c), harness.store)));
   app.post('/tasks/:id/chat', async (c) => {
     const { message } = await c.req.json<{ message: string }>();
     return c.json(harness.chat(taskId(c), message));
   });
-  app.delete('/tasks/:id/chat/pending', (c) => c.json(harness.cancelChat(taskId(c))));
 
   app.post('/tasks/:id/merge', async (c) => c.json(await harness.mergeTask(taskId(c))));
 
   app.get('/tasks/:id/timeline', (c) => c.json(timeline(taskId(c), harness.store)));
-
-  app.get('/tasks/:id/notes', (c) => c.json(harness.notes(taskId(c))));
 
   app.get('/tasks/:id/commits', async (c) => c.json(await harness.commits(taskId(c))));
   app.get('/tasks/:id/commits/:hash', async (c) =>

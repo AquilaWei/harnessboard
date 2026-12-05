@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHistoricalTask } from './helpers.js';
-// Tokens and cost recorded per agent run, with the fake agent CLI.
+// Tokens and cost recorded per agent run, with the fake agent CLI, measured on the worker.
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultConfig } from '../src/config.js';
@@ -9,11 +8,13 @@ import {
   FAKE_CLAUDE,
   assistantText,
   compactBoundary,
-  rateLimit,
+  createApprovedTask,
   init,
   makeRepo,
+  rateLimit,
   result,
   tempDir,
+  toReview,
   usageResult,
   writeScenario,
 } from './helpers.js';
@@ -44,30 +45,41 @@ function scenario(...sessions: unknown[][][]): void {
   process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, sessions);
 }
 
+/** The PM sends one worker whose session plays `turns`, then accepts its work. */
+function workerScenario(...turns: unknown[][]): void {
+  const [dispatch, , secretary, accept] = toReview();
+  scenario(dispatch!, turns, secretary!, accept!);
+}
+
 async function create() {
-  const task = await createHistoricalTask(harness, {
-    prompt: 'Build it',
-    repo,
-    confirmPlan: false,
-    queue: true,
-  });
+  const task = await createApprovedTask(harness, { prompt: 'Build it', repo, queue: true });
   await harness.waitForIdle();
   return task;
 }
 
-const usageOf = (taskId: number) =>
-  harness.store.eventsOfKind(taskId, 'usage').map((e) => e.data as Record<string, unknown>);
+const workerSession = (taskId: number) =>
+  harness.store.listSessions(taskId).find((s) => s.role === 'worker')!.id;
+/** The usage records of the worker's run. */
+const workerUsage = (taskId: number) =>
+  harness.store
+    .eventsOfKind(taskId, 'usage')
+    .filter((e) => e.sessionId === workerSession(taskId))
+    .map((e) => e.data as Record<string, unknown>);
 
-describe('a finished agent run', () => {
+describe('a finished worker run', () => {
   beforeEach(() =>
-    scenario([[init(), assistantText('done', 1_000), usageResult('done', 10, 40, 0.02)]]),
+    workerScenario([
+      init('worker-thread'),
+      assistantText('done', 1_000),
+      usageResult('done', 10, 40, 0.02),
+    ]),
   );
 
   it("records its role and the conversation's usage", async () => {
     const task = await create();
-    expect(usageOf(task.id)).toMatchObject([
+    expect(workerUsage(task.id)).toMatchObject([
       {
-        role: 'implementer',
+        role: 'worker',
         agentId: 'claude',
         usage: {
           costUsd: 0.02,
@@ -79,85 +91,78 @@ describe('a finished agent run', () => {
 
   it('records how long it ran', async () => {
     const task = await create();
-    expect(usageOf(task.id)[0]!.durationMs).toEqual(expect.any(Number));
+    expect(workerUsage(task.id)[0]!.durationMs).toEqual(expect.any(Number));
   });
 });
 
-describe('a run that reports no usage', () => {
-  beforeEach(() => scenario([[init(), assistantText('done', 1_000), result('done')]]));
-
+describe('a worker run that reports no usage', () => {
   it('is recorded without usage', async () => {
+    workerScenario([init('worker-thread'), assistantText('done', 1_000), result('done')]);
     const task = await create();
-    expect(usageOf(task.id)).toMatchObject([{ usage: null }]);
+    expect(workerUsage(task.id)).toMatchObject([{ usage: null }]);
   });
 });
 
-describe('a run compacted after its turn', () => {
-  beforeEach(() =>
-    scenario([
-      [init(), assistantText('working', 35_000), usageResult('finished', 10, 40, 0.02)],
-      [compactBoundary(35_000, 4_000), usageResult('', 15, 90, 0.05)],
-    ]),
-  );
-
+describe('a worker run compacted after its turn', () => {
   it('records the totals after the compaction', async () => {
+    workerScenario(
+      [
+        init('worker-thread'),
+        assistantText('working', 35_000),
+        usageResult('finished', 10, 40, 0.02),
+      ],
+      [compactBoundary(35_000, 4_000), usageResult('', 15, 90, 0.05)],
+    );
     const task = await create();
-    expect(usageOf(task.id)).toMatchObject([{ usage: { costUsd: 0.05 } }]);
+    expect(workerUsage(task.id)).toMatchObject([{ usage: { costUsd: 0.05 } }]);
   });
 });
 
-describe('a chat reply', () => {
-  beforeEach(() =>
-    scenario(
-      [[init(), assistantText('done', 1_000), usageResult('done', 10, 40, 0.02)]],
-      [[assistantText('because', 1_200), usageResult('because', 20, 80, 0.04)]],
-    ),
-  );
+describe('repeated readings during a worker run', () => {
+  const workerContexts = (taskId: number) =>
+    harness.store
+      .eventsOfKind(taskId, 'context')
+      .filter((e) => e.sessionId === workerSession(taskId));
 
-  it('is recorded as a run of its own', async () => {
-    const task = await create();
-    harness.chat(task.id, 'Why?');
-    await harness.waitForIdle();
-    expect(usageOf(task.id).map((u) => (u.usage as { costUsd: number }).costUsd)).toEqual([
-      0.02, 0.04,
-    ]);
-  });
-});
-
-describe('repeated readings during a run', () => {
   it('store a context reading once while it does not change', async () => {
-    scenario([[init(), assistantText('a', 10_000), assistantText('b', 10_000), result('done')]]);
+    workerScenario([
+      init('worker-thread'),
+      assistantText('a', 10_000),
+      assistantText('b', 10_000),
+      result('done'),
+    ]);
     const task = await create();
-    expect(harness.store.eventsOfKind(task.id, 'context')).toHaveLength(1);
+    expect(workerContexts(task.id)).toHaveLength(1);
   });
 
   it('store a context reading again once it changes', async () => {
-    scenario([[init(), assistantText('a', 10_000), assistantText('b', 12_000), result('done')]]);
+    workerScenario([
+      init('worker-thread'),
+      assistantText('a', 10_000),
+      assistantText('b', 12_000),
+      result('done'),
+    ]);
     const task = await create();
-    expect(harness.store.eventsOfKind(task.id, 'context')).toHaveLength(2);
+    expect(workerContexts(task.id)).toHaveLength(2);
   });
 
   it('keep no live usage updates in the task history', async () => {
     const counted = assistantText('a', 10_000);
-    scenario([
-      [
-        init(),
-        { ...counted, message: { ...counted.message, id: 'msg-1', model: 'test-model' } },
-        usageResult('done', 10, 5, 0.01),
-      ],
+    workerScenario([
+      init('worker-thread'),
+      { ...counted, message: { ...counted.message, id: 'msg-1', model: 'test-model' } },
+      usageResult('done', 10, 5, 0.01),
     ]);
     const task = await create();
     expect(harness.store.eventsOfKind(task.id, 'usage_update')).toHaveLength(0);
   });
 
   it('store an unchanged quota reading once', async () => {
-    scenario([
-      [
-        init(),
-        rateLimit('allowed', 0.2, 2_000_000_000),
-        rateLimit('allowed', 0.2, 2_000_000_000),
-        result('done'),
-      ],
+    workerScenario([
+      init('worker-thread'),
+      rateLimit('allowed', 0.2, 2_000_000_000),
+      rateLimit('allowed', 0.2, 2_000_000_000),
+      result('done'),
     ]);
     const task = await create();
     expect(harness.store.eventsOfKind(task.id, 'quota')).toHaveLength(1);

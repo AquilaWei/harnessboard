@@ -4,7 +4,8 @@ import type { PermissionRequest, PmWork, Task } from '@harnessboard/shared';
 import { defaultConfig } from '../src/config.js';
 import { PmWorkflow } from '../src/pm.js';
 import { Secretary, pmSecretary } from '../src/pm-secretary.js';
-import type { PmHost, PmSessionPlan } from '../src/pm.js';
+import type { PmHost } from '../src/pm.js';
+import type { SessionPlan } from '../src/session-plan.js';
 import type { SessionOutcome } from '../src/runner.js';
 import { Store } from '../src/store.js';
 import { DISPATCH_PLAN, makeRepo, tempDir } from './helpers.js';
@@ -42,14 +43,12 @@ beforeEach(() => {
     repoPath: repo,
     baseRef: 'main',
     workspace: 'base',
-    workflow: 'pm',
-    mode: 'single',
     verifyCommand: null,
     acceptance: 'Check greeting',
     confirmPlan: true,
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    permission: { allowedTools: [] },
+    agents: { implementer: 'claude' },
     pm: {
       agentId: 'claude',
       model: 'large',
@@ -79,7 +78,7 @@ beforeEach(() => {
 });
 afterEach(() => store.close());
 
-async function rpc(plan: PmSessionPlan, name: string, args: Record<string, unknown>) {
+async function rpc(plan: SessionPlan, name: string, args: Record<string, unknown>) {
   const server = plan.mcpServers!.harnessboard!;
   const response = await fetch(server.env.HB_PM_ENDPOINT!, {
     method: 'POST',
@@ -575,7 +574,13 @@ it('cannot hide a worker delivery by finishing a secretary batch', async () => {
 });
 
 it('records a visible fallback when no permitted local secretary can run', () => {
-  host.config.agents.claude = { provider: 'gemini', command: 'gemini', model: null };
+  host.config.agents.claude = {
+    provider: 'codex',
+    command: 'codex',
+    model: null,
+    sandbox: 'docker',
+    sandboxImage: 'agents:1',
+  };
   const assistant = new Secretary(host, task.id, controller.signal);
   assistant.ensure('pm-session');
   assistant.ensure('pm-session');

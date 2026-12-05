@@ -3,12 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TaskDetail } from '@harnessboard/shared';
 import { api } from '../api';
-import { composeFeedback } from '../answers';
-import type { Answer } from '../answers';
-import { canChangeSpec } from '../describe';
 import { Markdown } from './Markdown';
-import { QuestionPicker } from './QuestionPicker';
-import { SpecChangeRequest, SpecChangeReview } from './SpecChange';
 
 interface Props {
   task: TaskDetail;
@@ -17,30 +12,22 @@ interface Props {
 }
 
 /**
- * A single task's acceptance criteria. While they are being agreed: the agent's proposal
- * and the two ways forward, reply (it revises them in the same conversation) or approve
- * them as you edited them. Afterwards: the criteria the work is checked against, where a
- * change to the spec is asked for and, once proposed, approved or rejected.
+ * A task's acceptance criteria. While they are being agreed: the PM's proposal and the two
+ * ways forward, reply (it revises them in the same conversation) or approve them as you
+ * edited them. Afterwards: the criteria the work is checked against.
  */
 export function CriteriaReview({ task, onDone, onError }: Props) {
   const { t } = useTranslation();
   const proposal = task.criteria;
   const [criteria, setCriteria] = useState(proposal?.criteria ?? '');
   const [feedback, setFeedback] = useState('');
-  const [answers, setAnswers] = useState<Answer[]>([]);
   const [busy, setBusy] = useState(false);
 
   // A revised proposal replaces whatever was typed into the previous one.
   useEffect(() => {
     setCriteria(proposal?.criteria ?? '');
-    setAnswers([]);
   }, [proposal?.reply, proposal?.criteria]);
 
-  if (task.specChange) {
-    return (
-      <SpecChangeReview task={task} change={task.specChange} onDone={onDone} onError={onError} />
-    );
-  }
   if (!proposal) {
     if (task.acceptance) {
       return (
@@ -50,9 +37,6 @@ export function CriteriaReview({ task, onDone, onError }: Props) {
             <Markdown className="reply" text={task.acceptance} />
             <small className="hint">{t('criteria.agreedHint')}</small>
           </section>
-          {canChangeSpec(task) && (
-            <SpecChangeRequest task={task} onDone={onDone} onError={onError} />
-          )}
         </div>
       );
     }
@@ -60,13 +44,12 @@ export function CriteriaReview({ task, onDone, onError }: Props) {
   }
 
   const waiting = task.status === 'awaiting_approval';
-  const message = composeFeedback(proposal.questions, answers, feedback, t('questions.heading'));
+  const message = feedback.trim();
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await fn();
       setFeedback('');
-      setAnswers([]);
       onDone();
     } catch (err) {
       onError((err as Error).message);
@@ -108,17 +91,6 @@ export function CriteriaReview({ task, onDone, onError }: Props) {
             </button>
             <small className="hint">{t('criteria.queueHint')}</small>
           </section>
-          {proposal.questions.length > 0 && (
-            <section className="plan-section plan-questions">
-              <h3>{t('plan.questions', { count: proposal.questions.length })}</h3>
-              <QuestionPicker
-                questions={proposal.questions}
-                answers={answers}
-                onChange={setAnswers}
-                disabled={busy}
-              />
-            </section>
-          )}
           <section className="plan-section">
             <label className="field">
               <span>{t('criteria.feedback')}</span>

@@ -22,7 +22,7 @@ interface Props {
   onSaved: (settings: Settings) => void;
 }
 
-/** Platforms that report their usage; Gemini does not, so it has no pause level to set. */
+/** Platforms that report their usage, each with its own pause level. */
 const QUOTA_PROVIDERS: AgentProvider[] = ['claude-code', 'codex'];
 
 /** A textarea's non-blank lines, trimmed: the server rejects surrounding spaces. */
@@ -43,8 +43,6 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
     ),
   );
   const [size, setSize] = useState<TaskSize>(settings.defaultContextPolicy.size ?? 'medium');
-  const [reviewer, setReviewer] = useState(settings.defaultReviewer ?? '');
-  const [fallback, setFallback] = useState(settings.defaultImplementerFallback ?? '');
   const [guidelines, setGuidelines] = useState(settings.reviewGuidelines.join('\n'));
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const [notify, setNotify] = useState(notificationsEnabled);
@@ -71,8 +69,6 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
             ...Object.fromEntries(QUOTA_PROVIDERS.map((p) => [p, pausePcts[p]! / 100])),
           },
           defaultContextPolicy: { ...settings.defaultContextPolicy, size },
-          defaultReviewer: reviewer === '' ? null : reviewer,
-          defaultImplementerFallback: fallback === '' ? null : fallback,
           reviewGuidelines: lines(guidelines),
         }),
       );
@@ -128,28 +124,6 @@ export function SettingsDialog({ settings, configFile, onClose, onSaved }: Props
               {(['small', 'medium', 'large'] as const).map((s) => (
                 <option key={s} value={s}>
                   {t(`form.sizes.${s}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>{t('settingsForm.defaultReviewer')}</span>
-            <select value={reviewer} onChange={(e) => setReviewer(e.target.value)}>
-              <option value="">{t('form.reviewerNone')}</option>
-              {(agents ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>{t('settingsForm.defaultFallback')}</span>
-            <select value={fallback} onChange={(e) => setFallback(e.target.value)}>
-              <option value="">{t('form.fallbackNone')}</option>
-              {(agents ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.id}
                 </option>
               ))}
             </select>

@@ -31,11 +31,7 @@ export function sanitizePmConfig(
   if (!value || typeof value !== 'object') return defaults;
   const stored = value as Partial<PmConfig>;
   const agent = agents.find(
-    (a) =>
-      a.id === stored.agentId &&
-      a.ok &&
-      a.profile.provider !== 'gemini' &&
-      a.profile.sandbox !== 'docker',
+    (a) => a.id === stored.agentId && a.ok && a.profile.sandbox !== 'docker',
   );
   if (!agent) return defaults;
   const known = (id: string, model: unknown): model is string | null =>

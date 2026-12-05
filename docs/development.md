@@ -4,9 +4,6 @@
 corepack enable        # provides the pinned pnpm version
 pnpm install
 pnpm test              # uses a fake claude CLI; no account needed
-# optional: also run the Gemini read-only policy tests against Gemini's own policy engine
-npm install --no-save --prefix /tmp/gemini-core @google/gemini-cli-core@0.62.0
-HARNESSBOARD_TEST_GEMINI_CORE=/tmp/gemini-core/node_modules/@google/gemini-cli-core pnpm test
 pnpm lint && pnpm typecheck
 pnpm --filter @harnessboard/web dev   # UI with hot reload; proxies /api to a running `hb serve`
 ```

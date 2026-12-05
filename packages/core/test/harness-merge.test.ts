@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHistoricalTask } from './helpers.js';
 // Merging a reviewed task's branch into its base, with real git repositories.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,7 +6,19 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultConfig } from '../src/config.js';
 import { Harness } from '../src/harness.js';
-import { FAKE_CLAUDE, init, makeRepo, result, tempDir, writeScenario } from './helpers.js';
+import {
+  FAKE_CLAUDE,
+  createApprovedTask,
+  init,
+  oneTurn,
+  pmAccept,
+  pmTool,
+  makeRepo,
+  result,
+  tempDir,
+  toReview,
+  writeScenario,
+} from './helpers.js';
 
 interface FakeRun {
   args: string[];
@@ -69,16 +80,10 @@ function commitFile(cwd: string, file: string, content: string): void {
   );
 }
 
-/** A single task whose session finished with a commit, waiting in review. */
+/** A task whose worker's work the PM accepted, waiting in review with a commit added. */
 async function reviewedTask(...later: unknown[][][]) {
-  scenario([[init(), result('done')]], ...later);
-  const task = await createHistoricalTask(harness, {
-    prompt: 'Add a greeting',
-    repo,
-    confirmPlan: false,
-    reviewer: null,
-    queue: true,
-  });
+  scenario(...toReview(init('worker-thread'), result('done')), ...later);
+  const task = await createApprovedTask(harness, { prompt: 'Add a greeting', repo, queue: true });
   await harness.waitForIdle();
   const worktree = harness.store.getTask(task.id)!.worktreePath!;
   commitFile(worktree, 'hello.txt', 'hi\n');
@@ -159,9 +164,9 @@ describe('merging into a checkout with local changes in the way', () => {
 });
 
 describe('a merge that cannot start', () => {
-  it('is refused for a task that is not in review', async () => {
-    const task = await createHistoricalTask(harness, { prompt: 'x', repo, confirmPlan: false });
-    await expect(harness.mergeTask(task.id)).rejects.toThrow(/not review/);
+  it('is refused for a task that has not run yet', async () => {
+    const task = await createApprovedTask(harness, { prompt: 'x', repo });
+    await expect(harness.mergeTask(task.id)).rejects.toThrow(/no branch to merge/);
   });
 
   it('is refused while the worktree has uncommitted changes', async () => {
@@ -171,22 +176,20 @@ describe('a merge that cannot start', () => {
   });
 
   it('is refused when the base already has every commit', async () => {
-    scenario([[init(), result('done')]]);
-    const task = await createHistoricalTask(harness, {
-      prompt: 'x',
-      repo,
-      confirmPlan: false,
-      reviewer: null,
-      queue: true,
-    });
+    scenario(...toReview(init('worker-thread'), result('done')));
+    const task = await createApprovedTask(harness, { prompt: 'x', repo, queue: true });
     await harness.waitForIdle();
     await expect(harness.mergeTask(task.id)).rejects.toThrow(/already has every commit/);
   });
 });
 
 describe('merging a task whose base changed the same lines', () => {
+  // The PM, told about the conflict, asks the user; once resolved it accepts again.
   async function conflicted() {
-    const reviewed = await reviewedTask([[init(), result('resolved')]], [[init(), result('done')]]);
+    const reviewed = await reviewedTask(
+      oneTurn('pm-thread', pmTool('ask_user', { message: 'Shall a worker resolve it?' })),
+      oneTurn('pm-thread', pmAccept()),
+    );
     commitFile(repo, 'hello.txt', 'hello from main\n');
     const merge = await harness.mergeTask(reviewed.task.id);
     await harness.waitForIdle();
@@ -208,20 +211,15 @@ describe('merging a task whose base changed the same lines', () => {
     expect(readFileSync(path.join(worktree, 'hello.txt'), 'utf8')).toContain('<<<<<<<');
   });
 
-  it('asks the agent to resolve the conflicts', async () => {
+  it('asks the PM to resolve the conflicts', async () => {
     await conflicted();
-    expect(fakeRuns()[1]!.received[0]).toContain('These files have conflicts:\n- hello.txt');
+    expect(fakeRuns()[4]!.received[0]).toContain('Resolve conflicts in hello.txt');
   });
 
-  it('blocks handoff while merge conflicts remain uncommitted', async () => {
-    const { task } = await conflicted();
-    expect(harness.store.getTask(task.id)!.status).toBe('failed');
-  });
-
-  it('merges once the agent committed the resolution', async () => {
+  it('merges once the conflict is resolved and the PM accepted again', async () => {
     const { task, worktree } = await conflicted();
     commitFile(worktree, 'hello.txt', 'hi and hello\n');
-    harness.queueTask(task.id);
+    harness.chat(task.id, 'I resolved it; please accept.');
     await harness.waitForIdle();
     await harness.mergeTask(task.id);
     expect(readFileSync(path.join(repo, 'hello.txt'), 'utf8')).toBe('hi and hello\n');

@@ -17,7 +17,7 @@ flowchart LR
 
 - **One PM** coordinates work, permissions and review; independent workers can use separate branches.
 - **Local board** shows progress, questions, usage and results. Your review controls the merge.
-- **Agents:** Claude Code and Codex can act as PMs; Gemini and Docker profiles can work on tasks. See [configuration](docs/configuration.md) and [PM workflow](docs/pm-workflow.md).
+- **Agents:** Claude Code and Codex can act as PMs and workers; Docker profiles can work on tasks. See [configuration](docs/configuration.md) and [PM workflow](docs/pm-workflow.md).
 
 ## Quick start
 
@@ -53,12 +53,12 @@ hb add "Add a Usage section to README.md" --criteria "- README.md has a Usage se
 hb ls
 ```
 
-Open the task on the board to follow the PM conversation and approve its specification. When it is done, use `hb diff <id>` to review and `hb merge <id>` to merge. See [CLI reference](docs/cli.md) and [workflow](docs/workflow.md) for details.
+Open the task on the board to follow the PM conversation and approve its specification. When it is done, use `hb diff <id>` to review and `hb merge <id>` to merge. See [CLI reference](docs/cli.md) and [PM workflow](docs/pm-workflow.md) for details.
 
 ## Learn more
 
 - [Configuration, agents and permissions](docs/configuration.md) · [PM workflow](docs/pm-workflow.md) · [Web board](docs/web-board.md)
-- [Desktop app](docs/desktop-app.md) · [Phone and Android access](docs/phone-access.md) · [Loop mode](docs/loop-mode.md)
+- [Desktop app](docs/desktop-app.md) · [Phone and Android access](docs/phone-access.md)
 - [Development and tests](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
 ## License

@@ -38,12 +38,12 @@ export function newlyWaiting(
 /** The panel tab that shows what a waiting task needs from you. */
 export function openTab(task: TaskView): DrawerTab {
   if (task.permissionRequests?.length) return 'timeline';
-  if (task.workflow === 'pm' && task.pmQuestion?.kind === 'question') return 'chat';
+  if (task.pmQuestion?.kind === 'question') return 'chat';
   switch (task.status) {
     case 'review':
       return 'changes';
     case 'awaiting_approval':
-      return task.mode === 'single' ? 'criteria' : 'features';
+      return 'criteria';
     default:
       return 'timeline'; // a permission request is shown above the tabs
   }

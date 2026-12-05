@@ -13,7 +13,6 @@ const spec: SessionSpec = {
   effort: null,
   access: 'edit',
   allowedTools: ['Bash(git add *)'],
-  skipPermissions: false,
   askPermission: true,
 };
 
@@ -160,8 +159,8 @@ describe('Codex approval transport', () => {
     });
   });
 
-  it('keeps a reviewer read-only even if the task skips permissions', () => {
-    const { emit, messages } = connect({ access: 'readOnly', skipPermissions: true });
+  it('keeps a read-only session read-only', () => {
+    const { emit, messages } = connect({ access: 'readOnly' });
     expect(messages[3]!.params).toMatchObject({
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'readOnly' },

@@ -8,7 +8,7 @@ import { Harness } from '../src/harness.js';
 import { defaultConfig } from '../src/config.js';
 import { cleanTaskCaches } from '../src/cache-cleanup.js';
 import { addWorktree, git, worktreePath } from '../src/worktree.js';
-import { createHistoricalTask, makeRepo, tempDir } from './helpers.js';
+import { createApprovedTask, makeRepo, tempDir } from './helpers.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -23,7 +23,7 @@ beforeEach(async () => {
   data = tempDir('cache');
   const repo = makeRepo();
   harness = Harness.open({ ...defaultConfig({}), dataDir: data });
-  task = await createHistoricalTask(harness, {
+  task = await createApprovedTask(harness, {
     repo,
     title: 'cache cleanup',
     prompt: 'Clean fixture caches',

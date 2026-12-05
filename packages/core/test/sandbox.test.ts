@@ -7,7 +7,6 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter, AgentCapabilities, SessionSpec } from '../src/agent.js';
 import { ClaudeCodeAdapter } from '../src/claude-code.js';
-import { GeminiAdapter } from '../src/gemini.js';
 import { output } from '../src/process.js';
 import { createAdapter } from '../src/providers.js';
 import { DockerSandbox } from '../src/sandbox.js';
@@ -27,7 +26,6 @@ class ConfiguredAdapter implements AgentAdapter {
     midTurnInput: false,
     sessionIds: 'agent',
     permissionPrompts: false,
-    readOnlyGit: true,
     effort: false,
   };
 
@@ -68,7 +66,6 @@ function spec(cwd: string, overrides: Partial<SessionSpec> = {}): SessionSpec {
     effort: null,
     access: 'edit',
     allowedTools: [],
-    skipPermissions: false,
     askPermission: false,
     ...overrides,
   };
@@ -237,37 +234,6 @@ describe('DockerSandbox command line', () => {
     expect(sandbox.buildArgs(spec(dir)).some((arg) => arg.startsWith('GIT_'))).toBe(false);
   });
 
-  it("empties Gemini's system policy folder for a read-only session", () => {
-    const cwd = tempDir('sandbox-cwd');
-    const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-    const sandbox = new DockerSandbox(gemini, 'agents:1', 'linux', USER);
-    expect(sandbox.buildArgs(spec(cwd, { access: 'readOnly' }))).toContain(
-      'type=tmpfs,target=/etc/gemini-cli/policies,tmpfs-mode=0555',
-    );
-  });
-
-  it("leaves Gemini's system policy folder alone for an editing session", () => {
-    const cwd = tempDir('sandbox-cwd');
-    const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-    const sandbox = new DockerSandbox(gemini, 'agents:1', 'linux', USER);
-    expect(sandbox.buildArgs(spec(cwd)).some((arg) => arg.startsWith('type=tmpfs'))).toBe(false);
-  });
-
-  it('still refuses a read-only Gemini session when this machine has system policies', () => {
-    const cwd = tempDir('sandbox-cwd');
-    const hostPolicies = tempDir('host-policies');
-    writeFileSync(path.join(hostPolicies, 'company.toml'), '');
-    const sandbox = new DockerSandbox(
-      new GeminiAdapter('gemini', hostPolicies),
-      'agents:1',
-      'linux',
-      USER,
-    );
-    expect(() => sandbox.buildArgs(spec(cwd, { access: 'readOnly' }))).toThrow(
-      /ignores --admin-policy/,
-    );
-  });
-
   it('opens a session interactively with a terminal', () => {
     const cwd = tempDir('sandbox-cwd');
     const sandbox = new DockerSandbox(new ConfiguredAdapter([]), 'agents:1', 'linux', USER);
@@ -300,11 +266,6 @@ describe('DockerSandbox command line', () => {
     expect(sandbox.versionArgs).toEqual(['run', '--rm', 'agents:1', 'agent', '--version']);
   });
 
-  it("passes Gemini's prompt on stdin like Gemini itself", () => {
-    const sandbox = new DockerSandbox(new GeminiAdapter('gemini'), 'agents:1', 'linux', USER);
-    expect(sandbox.encodePrompt?.('review this')).toBe('review this');
-  });
-
   it('has no stdin prompt for a CLI that takes it as an argument', () => {
     const sandbox = new DockerSandbox(new ConfiguredAdapter([]), 'agents:1', 'linux', USER);
     expect(sandbox.encodePrompt).toBeUndefined();
@@ -324,11 +285,6 @@ describe('DockerSandbox command line', () => {
       '--effort',
       'high',
     ]);
-  });
-
-  it('keeps the effort capability of the CLI it runs', () => {
-    const sandbox = new DockerSandbox(new GeminiAdapter('gemini'), 'agents:1', 'linux', USER);
-    expect(sandbox.capabilities.effort).toBe(false);
   });
 });
 
@@ -450,15 +406,10 @@ describe.runIf(process.platform === 'linux' && dockerRuns())('DockerSandbox with
   });
 });
 
-// An image with git, a Gemini system policy that allows everything, and a `gemini` that runs
-// its stdin (where Gemini's prompt goes) as a shell script. Building it needs the network.
+// An image with git. Building it needs the network.
 const AGENT_IMAGE = 'harnessboard-test-sandbox:1';
 const AGENT_DOCKERFILE = `FROM ${IMAGE}
-RUN apk add --no-cache git \\
- && mkdir -p /etc/gemini-cli/policies \\
- && printf '[[rule]]\\ntoolName = "*"\\ndecision = "allow"\\npriority = 999\\n' > /etc/gemini-cli/policies/company.toml \\
- && printf '#!/bin/sh\\nexec sh -s\\n' > /usr/local/bin/gemini \\
- && chmod +x /usr/local/bin/gemini
+RUN apk add --no-cache git
 `;
 
 /** Runs a session's `docker run` with `stdin`, returning what it printed. */
@@ -478,43 +429,6 @@ describe.runIf(process.platform === 'linux' && dockerRuns())(
 
     afterAll(() => {
       execFileSync('docker', ['image', 'rm', AGENT_IMAGE], { stdio: 'ignore' });
-    });
-
-    it("shows a read-only Gemini session none of the image's system policies", () => {
-      const cwd = tempDir('sandbox-real');
-      const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-      const sandbox = new DockerSandbox(gemini, AGENT_IMAGE);
-      const args = sandbox.buildArgs(spec(cwd, { access: 'readOnly' }));
-      expect(run(args, 'ls -A /etc/gemini-cli/policies; echo end')).toBe('end\n');
-    });
-
-    it('lets a read-only Gemini session read its admin policy', () => {
-      const cwd = tempDir('sandbox-real');
-      const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-      const sandbox = new DockerSandbox(gemini, AGENT_IMAGE);
-      const args = sandbox.buildArgs(spec(cwd, { access: 'readOnly' }));
-      const policy = args[args.indexOf('--admin-policy') + 1]!;
-      expect(run(args, `head -n 1 ${policy}`)).toBe(
-        '# Written by Harnessboard for read-only (reviewer) sessions.\n',
-      );
-    });
-
-    it('keeps a read-only Gemini session from adding a system policy', () => {
-      const cwd = tempDir('sandbox-real');
-      const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-      const sandbox = new DockerSandbox(gemini, AGENT_IMAGE);
-      const args = sandbox.buildArgs(spec(cwd, { access: 'readOnly' }));
-      const script =
-        'touch /etc/gemini-cli/policies/mine.toml 2>/dev/null; ls -A /etc/gemini-cli/policies; echo end';
-      expect(run(args, script)).toBe('end\n');
-    });
-
-    it("leaves an editing Gemini session the image's system policies", () => {
-      const cwd = tempDir('sandbox-real');
-      const gemini = new GeminiAdapter('gemini', tempDir('host-policies'));
-      const sandbox = new DockerSandbox(gemini, AGENT_IMAGE);
-      const args = sandbox.buildArgs(spec(cwd));
-      expect(run(args, 'ls -A /etc/gemini-cli/policies')).toBe('company.toml\n');
     });
 
     it('commits from a worktree with the identity configured only on this machine', () => {

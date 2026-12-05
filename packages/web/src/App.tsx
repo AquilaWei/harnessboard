@@ -17,6 +17,7 @@ import { Board } from './components/Board';
 import { Header } from './components/Header';
 import { NewTaskDialog } from './components/NewTaskDialog';
 import { NotPaired, PairScreen, UnlockScreen } from './components/PairScreen';
+import { LegacyTasks } from './components/LegacyTasks';
 import { PlanChangeDialog } from './components/PlanChangeDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TaskWindows } from './components/TaskWindows';
@@ -207,9 +208,8 @@ export function App() {
   const act = useCallback(
     (task: TaskView, action: TaskAction) => {
       if (action !== 'plan') return ACTIONS[action](task.id).then(load, showError);
-      // A task that already has a spec is planned against the change asked for; a loop
-      // task with an approved plan may be discussed again without a specific change.
-      if (task.specFile || task.loop) {
+      // A task with agreed criteria asks what should change; the PM discusses it again.
+      if (task.acceptance) {
         setPlanAsk(task);
         return Promise.resolve();
       }
@@ -267,6 +267,7 @@ export function App() {
         onSettings={() => setDialog('settings')}
         onAttention={jumpToAttention}
       />
+      <LegacyTasks onMessage={showToast} />
       <Board
         tiledStage={tiling?.stage}
         onTile={(stage, ids) => {

@@ -25,12 +25,11 @@ export function codexConnection(spec: SessionSpec, write: (data: string) => void
   const items = new Map<string, Fields>();
   const readOnly = spec.access === 'readOnly';
   const scratch = readOnly ? spec.reviewScratchDir : undefined;
-  const skip = !readOnly && spec.skipPermissions;
   const policy = {
     cwd: scratch ?? spec.cwd,
-    approvalPolicy: readOnly || skip ? 'never' : 'on-request',
+    approvalPolicy: readOnly ? 'never' : 'on-request',
     approvalsReviewer: 'user',
-    sandbox: readOnly && !scratch ? 'read-only' : skip ? 'danger-full-access' : 'workspace-write',
+    sandbox: readOnly && !scratch ? 'read-only' : 'workspace-write',
     ...(spec.model ? { model: spec.model } : {}),
   };
   const send = (value: unknown) => write(wire(value));
@@ -93,14 +92,12 @@ export function codexConnection(spec: SessionSpec, write: (data: string) => void
                   excludeTmpdirEnvVar: true,
                 }
               : { ...sandbox, type: 'readOnly' }
-            : skip
-              ? { type: 'dangerFullAccess' }
-              : {
-                  ...sandbox,
-                  type: 'workspaceWrite',
-                  writableRoots: [...new Set([spec.cwd, ...roots])],
-                  networkAccess: sandbox.networkAccess === true,
-                },
+            : {
+                ...sandbox,
+                type: 'workspaceWrite',
+                writableRoots: [...new Set([spec.cwd, ...roots])],
+                networkAccess: sandbox.networkAccess === true,
+              },
           ...(spec.model ? { model: spec.model } : {}),
           // Only `turn/start` takes an effort; `thread/start` and `thread/resume` have none.
           ...(spec.effort ? { effort: spec.effort } : {}),

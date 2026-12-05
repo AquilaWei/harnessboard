@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Agent CLIs Harnessboard can drive. Each needs an adapter in `@harnessboard/core`. */
-export const AGENT_PROVIDERS = ['claude-code', 'codex', 'gemini'] as const;
+export const AGENT_PROVIDERS = ['claude-code', 'codex'] as const;
 export type AgentProvider = (typeof AGENT_PROVIDERS)[number];
 
 /** The five-hour usage (0–1) at which a platform's sessions pause. */
@@ -44,7 +44,6 @@ export interface AgentProfile {
 export const DEFAULT_COMMANDS: Record<AgentProvider, string> = {
   'claude-code': 'claude',
   codex: 'codex',
-  gemini: 'gemini',
 };
 
 /** Profile ids: a letter or digit, then letters, digits, `-` and `_`. */
@@ -55,9 +54,11 @@ export function isProfileId(id: string): boolean {
   return PROFILE_ID.test(id);
 }
 
-/** What a session was asked to do. */
-export type AgentRole =
-  'spec' | 'designer' | 'implementer' | 'tester' | 'reviewer' | 'pm' | 'worker' | 'secretary';
+/**
+ * What a session was asked to do. Sessions recorded before the PM workflow was the only one
+ * may carry older roles, such as `implementer` or `reviewer`; they are shown as they are.
+ */
+export type AgentRole = 'pm' | 'worker' | 'secretary';
 
 /**
  * A model a profile's CLI offers (`GET /api/agents/:id/models`), as the platform describes
@@ -106,58 +107,9 @@ export function isEffortId(effort: string): boolean {
   return EFFORT_ID.test(effort);
 }
 
-/** Which agent profile plays each role in a task. */
+/** The agent profile that runs a task's PM; kept in step with `Task.pm.agentId`. */
 export interface TaskAgents {
   implementer: string;
-  /** Checks every finished step; `null` skips review. */
-  reviewer: string | null;
-  /** Model for the implementer; absent or `null` uses the profile's model. */
-  implementerModel?: string | null;
-  /** Reasoning effort for the implementer; absent or `null` uses the CLI's default. */
-  implementerEffort?: string | null;
-  /**
-   * Agent that implements while the implementer's platform is out of quota; the
-   * implementer takes over again at the next session once its quota is back. Absent or
-   * `null` waits for the quota instead.
-   */
-  implementerFallback?: string | null;
-  /** Model for the fallback; absent or `null` uses the profile's model. */
-  implementerFallbackModel?: string | null;
-  /** Reasoning effort for the fallback; absent or `null` uses the profile's or CLI's default. */
-  implementerFallbackEffort?: string | null;
-  /** Model for the reviewer; absent or `null` uses the profile's model. */
-  reviewerModel?: string | null;
-  /** Reasoning effort for the reviewer; absent or `null` uses the CLI's default. */
-  reviewerEffort?: string | null;
-  /**
-   * Agent that writes the spec (the acceptance criteria discussed with the user before
-   * anything is built); absent or `null` lets the implementer do it.
-   */
-  spec?: string | null;
-  /** Model for the spec author; absent or `null` uses the profile's model. */
-  specModel?: string | null;
-  /** Reasoning effort for the spec author; absent or `null` uses the CLI's default. */
-  specEffort?: string | null;
-  /**
-   * Agent that tests each finished implementer step before it is reviewed: it writes the
-   * missing tests and runs them. Absent or `null` skips testing.
-   */
-  tester?: string | null;
-  /** Model for the tester; absent or `null` uses the profile's model. */
-  testerModel?: string | null;
-  /** Reasoning effort for the tester; absent or `null` uses the CLI's default. */
-  testerEffort?: string | null;
-  /**
-   * Agent that adds a "UI design" section to the spec file once the spec is written, before
-   * the implementer starts. Absent or `null` skips it, as for a task without a UI.
-   */
-  designer?: string | null;
-  /** Model for the designer; absent or `null` uses the profile's model. */
-  designerModel?: string | null;
-  /** Reasoning effort for the designer; absent or `null` uses the CLI's default. */
-  designerEffort?: string | null;
-  /** Review rounds per step before the task goes to a human anyway. */
-  maxReviewRounds: number;
 }
 
 /** An agent profile and whether its CLI runs on this machine (`GET /api/agents`). */
@@ -194,38 +146,4 @@ export interface NewAgentProfile {
 export interface AgentEffortUpdate {
   /** `null` removes it, so the CLI's default applies again. */
   effort: string | null;
-}
-
-/**
- * The agent profile that plays `role` in a task; `null` when the role is off (no reviewer,
- * tester or designer).
- */
-export function roleAgent(agents: TaskAgents, role: AgentRole): string | null {
-  if (role === 'reviewer') return agents.reviewer;
-  if (role === 'tester') return agents.tester ?? null;
-  if (role === 'designer') return agents.designer ?? null;
-  if (role === 'spec') return agents.spec ?? agents.implementer;
-  return agents.implementer;
-}
-
-/** The model chosen for `role` in a task; `null` means the agent profile's own model. */
-export function roleModel(agents: TaskAgents, role: AgentRole): string | null {
-  if (role === 'reviewer') return agents.reviewerModel ?? null;
-  if (role === 'implementer') return agents.implementerModel ?? null;
-  if (role === 'tester') return agents.testerModel ?? null;
-  if (role === 'designer') return agents.designerModel ?? null;
-  // A spec author left unset is the implementer, so it keeps the implementer's model too.
-  if (agents.specModel) return agents.specModel;
-  return agents.spec ? null : (agents.implementerModel ?? null);
-}
-
-/** The reasoning effort chosen for `role` in a task; `null` means the CLI's default. */
-export function roleEffort(agents: TaskAgents, role: AgentRole): string | null {
-  if (role === 'reviewer') return agents.reviewerEffort ?? null;
-  if (role === 'implementer') return agents.implementerEffort ?? null;
-  if (role === 'tester') return agents.testerEffort ?? null;
-  if (role === 'designer') return agents.designerEffort ?? null;
-  // A spec author left unset is the implementer, so it keeps the implementer's effort too.
-  if (agents.specEffort) return agents.specEffort;
-  return agents.spec ? null : (agents.implementerEffort ?? null);
 }

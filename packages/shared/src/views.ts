@@ -5,15 +5,12 @@ import type {
   CriteriaProposal,
   MergeRecord,
   Session,
-  SpecChangeProposal,
   Task,
-  TaskMode,
   TaskStatus,
   TaskWorkspace,
 } from './task.js';
-import type { Feature, LoopProgress } from './loop.js';
-import type { ReviewRecord, TaskActivity } from './review.js';
-import type { AgentProvider, TaskAgents } from './agents.js';
+import type { TaskActivity } from './history.js';
+import type { AgentProvider } from './agents.js';
 import type { QuotaInfo } from './events.js';
 import type { PermissionRequest } from './permissions.js';
 import type { SafetyPause, TokenSpikePolicy, TaskUsage } from './usage.js';
@@ -48,28 +45,12 @@ export interface TaskView extends Task {
   sessionCount: number;
   latestSessionId: string | null;
   context: ContextView | null;
-  /** Feature progress of a loop task, once its feature list exists. */
-  loop: LoopProgress | null;
   /** What the running session is doing; `null` when the task is not running. */
   activity: TaskActivity | null;
-  /** Latest reviewer verdict, when the task has a reviewer and one has run. */
-  lastReview: ReviewRecord | null;
-  /** True while a finished step waits for its reviewer. */
-  reviewPending: boolean;
   /** The harness's latest message about the task, e.g. why it failed. */
   lastNotice: string | null;
-  /** Latest plan proposal of a loop task, until it is approved. */
-  plan: { total: number; questions: number; suggestedVerify: string | null } | null;
-  /** True while user feedback on the plan waits for the planner. */
-  planFeedbackPending: boolean;
-  /** Latest acceptance criteria a single task's agent proposed, until they are approved. */
+  /** The PM's latest proposed acceptance criteria, until they are approved. */
   criteria: CriteriaProposal | null;
-  /** Where the agreed spec of a single task was written; `null` until then. */
-  specFile: string | null;
-  /** A change to the spec of a task already being built, while it waits for the user. */
-  specChange: SpecChangeProposal | null;
-  /** True while the user's request to change the spec waits for the spec author. */
-  specRevisionPending: boolean;
   /** Set once the task's branch was merged into its base. */
   merge: MergeRecord | null;
   /** Tool uses the running session waits on the user to allow or deny, oldest first. */
@@ -82,14 +63,19 @@ export interface TaskView extends Task {
 
 export interface TaskDetail extends TaskView {
   sessions: Session[];
-  /**
-   * The session `hb open` continues: the implementer's latest saved conversation, which is
-   * the spec session when one agent both discussed and built the task. Absent from older
-   * servers.
-   */
+  /** The session `hb open` continues: the PM's latest saved conversation. */
   implementerSessionId?: string | null;
-  /** Latest feature list of a loop task, as the harness last read it. */
-  features: Feature[] | null;
+}
+
+/**
+ * A task from the retired kanban or Loop workflow (`GET /api/legacy-tasks`). It no longer
+ * runs or shows on the board; the user confirms deleting it.
+ */
+export interface LegacyTask {
+  id: number;
+  title: string;
+  status: TaskStatus;
+  repoPath: string;
 }
 
 /** The server's version, for showing next to the board's name. */
@@ -176,13 +162,9 @@ export interface Settings {
   /** Pause levels of single platforms; the others use `quotaPauseUtilization`. */
   quotaPauseByProvider: Partial<Record<AgentProvider, number>>;
   defaultContextPolicy: ContextPolicy;
-  /** Reviewer profile for new tasks; `null` for no review. */
-  defaultReviewer: string | null;
-  /** Implementer fallback for new tasks; `null` lets them wait for the quota. */
-  defaultImplementerFallback: string | null;
   /** Tool rules every task may use without asking, on top of its own. */
   allowedTools: string[];
-  /** Files with the rules every reviewer checks the work against; `~` is the home folder. */
+  /** Files with the rules the PM checks the work against; `~` is the home folder. */
   reviewGuidelines: string[];
   /** Host names a paired device may reach the board through; empty for loopback only. */
   remoteHosts: string[];
@@ -227,7 +209,7 @@ export interface PushPayload {
 
 /** Body of `POST /api/tasks`. */
 export interface CreateTaskInput {
-  workflow?: 'legacy' | 'pm';
+  /** The PM's agent and the models its workers may use; omitted builds one from `implementer`. */
   pm?: PmConfig;
   prompt: string;
   /** Any directory inside the target repository. */
@@ -239,61 +221,23 @@ export interface CreateTaskInput {
    * folder when it starts, and only one at a time may work in that folder.
    */
   workspace?: TaskWorkspace;
-  mode?: TaskMode;
-  /** Agent profile ids; default to `claude` and the configured default reviewer. */
+  /** PM agent profile when `pm` is omitted; defaults to `claude`. */
   implementer?: string;
-  /** `null` turns review off even when a default reviewer is configured. */
-  reviewer?: string | null;
-  /** Models for this task only; omitted or `null` uses the profile's model. */
+  /** PM model and reasoning effort when `pm` is omitted; `null` uses the profile's. */
   implementerModel?: string | null;
-  reviewerModel?: string | null;
-  /** Reasoning efforts for this task only; omitted or `null` uses the CLI's default. */
   implementerEffort?: string | null;
-  reviewerEffort?: string | null;
-  /**
-   * Implements while the implementer is out of quota; omitted uses the configured default,
-   * `null` waits for the quota instead.
-   */
-  implementerFallback?: string | null;
-  /** Model and reasoning effort of the fallback; omitted or `null` uses its profile's. */
-  implementerFallbackModel?: string | null;
-  implementerFallbackEffort?: string | null;
-  /** Writes the acceptance criteria; omitted or `null` lets the implementer do it. */
-  spec?: string | null;
-  specModel?: string | null;
-  specEffort?: string | null;
-  /** Tests each finished step before review; omitted or `null` skips testing. */
-  tester?: string | null;
-  testerModel?: string | null;
-  testerEffort?: string | null;
-  /** Adds a UI design to the spec before implementation; omitted or `null` skips it. */
-  designer?: string | null;
-  designerModel?: string | null;
-  designerEffort?: string | null;
-  /** Loop verification command; may be chosen when approving the plan. */
+  /** Command the PM runs to verify integrated work; defaults to the project's config file. */
   verifyCommand?: string;
   /** What must hold for the work to count as done; see {@link Task.acceptance}. */
   acceptance?: string;
-  /** @deprecated All new tasks require explicit spec approval; this value is ignored. */
-  confirmPlan?: boolean;
   size?: ContextPolicy['size'];
   compactPct?: number;
   softPct?: number;
   hardPct?: number;
   allowedTools?: string[];
-  skipPermissions?: boolean;
-  /** Allow unlisted tools without asking unless they are dangerous; see `PermissionPolicy`. */
-  autoApprove?: boolean;
-  /** @deprecated All new tasks automatically discuss their spec in Draft; ignored. */
-  queue?: boolean;
 }
 
 /** One entry of a task's event log (`GET /api/tasks/:id/events`). */
-/** A task's notes file (`GET /api/tasks/:id/notes`); `markdown` is `null` before any role reported. */
-export interface TaskNotes {
-  markdown: string | null;
-}
-
 export interface StoredEvent {
   id: number;
   taskId: number;
@@ -324,31 +268,6 @@ export interface CommitInfo {
   /** Unix ms of the commit. */
   ts: number;
 }
-
-/** Body of `PUT /api/tasks/:id/agents`: only the given fields change. */
-export type AgentsUpdate = Partial<
-  Pick<
-    TaskAgents,
-    | 'implementer'
-    | 'reviewer'
-    | 'implementerModel'
-    | 'implementerEffort'
-    | 'implementerFallback'
-    | 'implementerFallbackModel'
-    | 'implementerFallbackEffort'
-    | 'reviewerModel'
-    | 'reviewerEffort'
-    | 'spec'
-    | 'specModel'
-    | 'specEffort'
-    | 'tester'
-    | 'testerModel'
-    | 'testerEffort'
-    | 'designer'
-    | 'designerModel'
-    | 'designerEffort'
-  >
->;
 
 /** Core eligibility shared by presentation and execution; git is rechecked on merge. */
 export interface TaskOperations {

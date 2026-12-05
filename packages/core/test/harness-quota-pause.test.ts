@@ -8,7 +8,7 @@ import { defaultConfig } from '../src/config.js';
 import { Harness } from '../src/harness.js';
 import {
   FAKE_CLAUDE,
-  createHistoricalTask,
+  createApprovedTask,
   hang,
   init,
   makeRepo,
@@ -68,10 +68,9 @@ function codexUsage(usedPercent: number): void {
 /** A Codex task whose session runs until it is stopped, at `usedPercent` when it starts. */
 async function runningCodexTask(usedPercent: number) {
   codexUsage(usedPercent);
-  const task = await createHistoricalTask(harness, {
+  const task = await createApprovedTask(harness, {
     prompt: 'Write a report and commit it',
     repo,
-    confirmPlan: false,
     implementer: 'codex',
     queue: true,
   });
@@ -144,12 +143,13 @@ describe('a running Claude session that reports usage past the pause level', () 
   it('pauses the task for quota', async () => {
     vi.stubEnv(
       'FAKE_CLAUDE_SCENARIO',
-      writeScenario(dir, [[[init(), rateLimit('allowed_warning', 0.95, IN_AN_HOUR_SEC), hang]]]),
+      writeScenario(dir, [
+        [[init('pm-thread'), rateLimit('allowed_warning', 0.95, IN_AN_HOUR_SEC), hang]],
+      ]),
     );
-    const task = await createHistoricalTask(harness, {
+    const task = await createApprovedTask(harness, {
       prompt: 'Write a report and commit it',
       repo,
-      confirmPlan: false,
       queue: true,
     });
     await waitForQuotaPause(task.id);
@@ -162,13 +162,12 @@ describe('a Claude session that reports usage past the pause level after its rep
     vi.stubEnv(
       'FAKE_CLAUDE_SCENARIO',
       writeScenario(dir, [
-        [[init(), result('done'), rateLimit('allowed_warning', 0.95, IN_AN_HOUR_SEC)]],
+        [[init('pm-thread'), result('done'), rateLimit('allowed_warning', 0.95, IN_AN_HOUR_SEC)]],
       ]),
     );
-    const task = await createHistoricalTask(harness, {
+    const task = await createApprovedTask(harness, {
       prompt: 'Write a report and commit it',
       repo,
-      confirmPlan: false,
       queue: true,
     });
     await harness.waitForIdle([task.id]);

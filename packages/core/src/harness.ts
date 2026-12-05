@@ -4,7 +4,6 @@ import { PricingService } from './pricing.js';
 import { LocalAiService } from './localai.js';
 import { cleanTaskCaches } from './cache-cleanup.js';
 import { PmWorkflow, pmQuestion, pmWork, quotaHeld, validatePm } from './pm.js';
-import type { PmSessionPlan } from './pm.js';
 import type { TaskOperations, PmConfig } from '@harnessboard/shared';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +15,6 @@ import {
   DEFAULT_COMMANDS,
   DEFAULT_PRESET,
   assertToolRules,
-  contextPct,
   definedOnly,
   isEffortId,
   isModelId,
@@ -25,8 +23,6 @@ import {
   quotaPauseLevel,
   pmThresholds,
   resolveThresholds,
-  roleEffort,
-  roleModel,
 } from '@harnessboard/shared';
 import type {
   AgentEffortUpdate,
@@ -34,16 +30,9 @@ import type {
   AgentInfo,
   AgentProfile,
   AgentProvider,
-  AgentRole,
   DetectedAgent,
   ModelInfo,
   NewAgentProfile,
-  Session,
-  AgentsUpdate,
-  ChatEnd,
-  ChatMessage,
-  ChatQueueCleared,
-  ChatQueued,
   CommitInfo,
   CommitSpan,
   CreateTaskInput,
@@ -53,22 +42,15 @@ import type {
   MergeRecord,
   MergeResult,
   HarnessEvent,
-  FeatureSnapshot,
   HarnessStatus,
+  LegacyTask,
   PermissionDecision,
   PermissionDecisionRecord,
   PermissionRequest,
-  PlanApproval,
-  PlanProposal,
   QuotaInfo,
   UsageRecord,
-  ReviewRequest,
-  SpecChangeProposal,
-  SpecRevisionRequest,
   Task,
   TaskActivity,
-  TaskAgents,
-  TaskNotes,
   TaskStatus,
   WorktreeDiff,
 } from '@harnessboard/shared';
@@ -89,21 +71,17 @@ import { mergeMessage } from './commit-check.js';
 import type { EditableSettings, HarnessConfig } from './config.js';
 import { inspectFolder, resolveRepository } from './folders.js';
 import { readGuidelines } from './guidelines.js';
-import { readPlan } from './loop.js';
-import { copyNotes } from './notes.js';
 import { probe } from './process.js';
 import { createAdapter } from './providers.js';
 import type { AdapterFactory } from './providers.js';
-import { reviewEvidence } from './review.js';
 import { isQuotaLimited, runSession } from './runner.js';
 import type { SessionOutcome } from './runner.js';
-import { dueForRetry, promotable, quotaBlocks, quotaFreeAt, startable } from './scheduler.js';
+import { dueForRetry, promotable, quotaBlocks, startable } from './scheduler.js';
 import { Store } from './store.js';
 import { riskOf } from './risk.js';
 import { routineCommand } from './command-class.js';
 import { approvalInput, matchingApproval, reusableApproval } from './task-approval.js';
-import { Workflow } from './workflow.js';
-import type { SessionPlan } from './workflow.js';
+import type { SessionPlan } from './session-plan.js';
 import {
   addWorktree,
   advanceBranch,
@@ -138,17 +116,6 @@ const TICK_MS = 5_000;
 const QUOTA_READ_MS = 60_000;
 /** How long a profile's model list is reused before its CLI is asked again. */
 const MODELS_TTL_MS = 10 * 60_000;
-const DEFAULT_REVIEW_ROUNDS = 2;
-/** Each role's model field with the effort field that belongs to it. */
-const ROLE_MODEL_EFFORT = [
-  ['implementerModel', 'implementerEffort'],
-  ['implementerFallbackModel', 'implementerFallbackEffort'],
-  ['reviewerModel', 'reviewerEffort'],
-  ['specModel', 'specEffort'],
-  ['testerModel', 'testerEffort'],
-  ['designerModel', 'designerEffort'],
-] as const;
-
 export interface HarnessOptions {
   /** Where runtime setting changes are saved; omitted keeps them in memory (tests). */
   settingsFile?: string | null;
@@ -201,12 +168,6 @@ const HOLDS_FOLDER: TaskStatus[] = [
   'awaiting_approval',
   'review',
 ];
-/** A task can be chatted with while nothing else is about to run in its conversation. */
-const CHATTABLE: TaskStatus[] = ['stopped', 'failed', 'review', 'done'];
-
-/** Where a chat goes: the conversation it continues, or a new one with this agent. */
-type ChatTarget = { kind: 'resume'; session: Session } | { kind: 'new'; agentId: string };
-
 /**
  * Owns task lifecycle and scheduling. Single-threaded: all state changes happen on the
  * event loop, and subscribers receive {@link HarnessEvent}s instead of sharing state.
@@ -236,7 +197,6 @@ export class Harness {
   /** Answered tool uses whose reply waits for quota; the task shows as `queued`. */
   private readonly held = new Map<number, HeldReplies>();
   private timer: NodeJS.Timeout | null = null;
-  private readonly workflow: Workflow;
   private readonly pms = new Map<number, PmWorkflow>();
   private readonly settingsFile: string | null;
   private readonly adapterFactory: AdapterFactory;
@@ -259,18 +219,6 @@ export class Harness {
     this.settingsFile = options.settingsFile ?? null;
     this.adapterFactory = options.adapterFactory ?? createAdapter;
     this.detectCommands = options.detectCommands ?? DEFAULT_COMMANDS;
-    this.workflow = new Workflow({
-      store,
-      config,
-      setStatus: (id, status, extra) => this.setStatus(id, status, extra),
-      notice: (taskId, message, sessionId) => this.notice(taskId, message, sessionId),
-      setActivity: (taskId, activity) => this.setActivity(taskId, activity),
-      quotaBlocked: (agentId) => this.agentBlocked(agentId, Date.now()),
-      quotaFreeAt: (agentId) => {
-        const provider = this.config.agents[agentId]?.provider;
-        return provider ? quotaFreeAt(this.quotas.get(provider) ?? null) : null;
-      },
-    });
     // Restore the last known quotas so a restart does not forget a nearly used-up window.
     for (const provider of AGENT_PROVIDERS) {
       const event = store.lastAgentEvent('quota', this.profilesOf(provider));
@@ -403,31 +351,6 @@ export class Harness {
     return this.activities.get(taskId) ?? null;
   }
 
-  /** The user's reply to a plan that the planner has not handled yet. */
-  pendingPlanFeedback(taskId: number): string | null {
-    return this.workflow.pendingPlanFeedback(taskId);
-  }
-
-  /** The user's request to change a task's spec, while it waits for the spec author. */
-  pendingSpecRevision(taskId: number): SpecRevisionRequest | null {
-    return this.workflow.pendingSpecRevision(taskId);
-  }
-
-  /** The change to a task's spec that waits for the user to approve or reject it. */
-  specChange(taskId: number): SpecChangeProposal | null {
-    return this.workflow.specChange(taskId);
-  }
-
-  /** Repo-relative path of the task's spec file; `null` until the spec author wrote it. */
-  specFile(taskId: number): string | null {
-    return this.workflow.specFile(taskId);
-  }
-
-  /** The review a task is waiting for, if its latest step has not been reviewed yet. */
-  pendingReview(taskId: number): ReviewRequest | null {
-    return this.workflow.pendingReview(taskId);
-  }
-
   /** Tool uses a running task waits on the user to allow or deny, oldest first. */
   permissionRequests(taskId: number): PermissionRequest[] {
     return [...(this.permissions.get(taskId)?.values() ?? [])].map((p) => p.request);
@@ -444,7 +367,7 @@ export class Harness {
   answerPermission(id: number, decision: PermissionDecision): Task {
     const task = this.requireTask(id);
     const pending = this.permissions.get(id)?.get(decision.requestId);
-    if (task.workflow === 'pm' && pending?.request.forwardNote === undefined)
+    if (pending?.request.forwardNote === undefined)
       throw new Error('PM permissions require internal review unless forwarded to the user');
     if (!pending)
       throw new Error(`task ${id} has no pending permission request ${decision.requestId}`);
@@ -467,19 +390,13 @@ export class Harness {
       ...(rules.length > 0 ? { scope } : {}),
       message,
       auto: false,
-      ...(task.workflow === 'pm' ? { actor: 'user' as const } : {}),
+      actor: 'user',
     });
     return this.requireTask(id);
   }
 
   settings(): EditableSettings {
-    const {
-      maxConcurrent,
-      quotaPauseUtilization,
-      defaultContextPolicy,
-      defaultReviewer,
-      defaultImplementerFallback,
-    } = this.config;
+    const { maxConcurrent, quotaPauseUtilization, defaultContextPolicy } = this.config;
     const allowedTools = [...this.config.allowedTools];
     const reviewGuidelines = [...this.config.reviewGuidelines];
     const remoteHosts = [...this.config.remoteHosts];
@@ -490,8 +407,6 @@ export class Harness {
       quotaPauseUtilization,
       quotaPauseByProvider: { ...this.config.quotaPauseByProvider },
       defaultContextPolicy,
-      defaultReviewer,
-      defaultImplementerFallback,
       allowedTools,
       reviewGuidelines,
       remoteHosts,
@@ -523,9 +438,7 @@ export class Harness {
    * Starts periodic scheduling. Tasks left `running` or `awaiting_permission` by a previous
    * process that died are re-queued, because their agent process no longer exists.
    * A `base` task among them first gets the end its session never recorded, before any
-   * other task can start, so the commits it made before the crash stay its work. A chat cut
-   * off by the crash also rebuilds a review or test still waiting, so the chat's changes are
-   * not blamed on the reviewer or tester. Usage only the CLIs' own records hold is read
+   * other task can start, so the commits it made before the crash stay its work. Usage only the CLIs' own records hold is read
    * before anything starts, so a used-up quota is not forgotten across a restart.
    */
   async start(): Promise<void> {
@@ -550,22 +463,10 @@ export class Harness {
           .filter((session) => session.endedAt === null);
         if (unfinished.length > 0) await this.endInterrupted(task);
         for (const session of unfinished) this.store.endSession(session.id, 'safety_pause');
-        const chat = this.unansweredChat(task.id);
-        if (chat) {
-          await this.refreshInterruptedChat(task.id);
-          this.endChat(task.id, chat.sessionId, chat.message.returnTo, 'safety_pause');
-        }
         continue;
       }
       const interrupted = task.status === 'running' || task.status === 'awaiting_permission';
       if (interrupted) await this.endInterrupted(task);
-      // A chat is the user's own conversation, not workflow work to pick up again.
-      const chat = this.unansweredChat(task.id);
-      if (chat && interrupted) {
-        await this.refreshInterruptedChat(task.id);
-        this.endChat(task.id, chat.sessionId, chat.message.returnTo, 'stopped');
-        continue;
-      }
       // A task that waited for permission asks again once its session resumes.
       if (interrupted) this.setStatus(task.id, 'queued');
     }
@@ -598,24 +499,6 @@ export class Harness {
     }
   }
 
-  /**
-   * Rebuilds a review or test still waiting when a chat was cut off by a crash, as
-   * {@link runChat} would have when it ended. Without it the check keeps its old baseline
-   * and the reviewer or tester is blamed for what the chat changed. When git cannot read
-   * the folder the task is told and the check keeps its old scope.
-   */
-  private async refreshInterruptedChat(taskId: number): Promise<void> {
-    const task = this.requireTask(taskId); // after endInterrupted recorded the end
-    try {
-      await this.workflow.refreshAfterChat(task);
-    } catch (err) {
-      this.notice(
-        task.id,
-        `could not update the waiting check after the interrupted chat: ` + (err as Error).message,
-      );
-    }
-  }
-
   /** Stops scheduling and every running session; resolves once they have ended. */
   async shutdown(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
@@ -642,13 +525,11 @@ export class Harness {
   }
 
   /**
-   * Validates the repository and thresholds, then records the task.
-   * Throws when `repo` is missing, a legacy task lacks a committed repository, the context policy is invalid, a
-   * loop task has no verify command (from the input or the project's config file), an
-   * allowed-tools entry is not a tool rule, an agent profile or model id is invalid, or the
-   * workspace is unknown.
+   * Validates the repository, PM configuration and thresholds, records the task as a draft and
+   * starts its spec discussion; supplied criteria still need approval. Throws when `repo` is
+   * missing, the context policy is invalid, an allowed-tools entry is not a tool rule, an
+   * agent profile or model id is invalid, or the workspace is unknown.
    */
-  /** Creates a draft and starts spec discussion; supplied criteria still need approval. */
   async createTask(input: CreateTaskInput): Promise<Task> {
     const task = await this.createDraft(input);
     return this.planTask(task.id);
@@ -660,22 +541,17 @@ export class Harness {
     if (workspace !== 'worktree' && workspace !== 'base') {
       throw new Error(`unknown workspace ${String(workspace)}; use worktree or base`);
     }
-    const workflow = input.workflow ?? 'pm';
-    if (workflow !== 'pm' && workflow !== 'legacy') throw new Error('Unknown workflow');
-    const pm: PmConfig | null =
-      workflow === 'pm'
-        ? (input.pm ?? {
-            agentId: input.implementer ?? DEFAULT_AGENT,
-            model: modelOrNull(input.implementerModel),
-            effort: effortOrNull(input.implementerEffort),
-            workers: [{ agentId: input.implementer ?? DEFAULT_AGENT, models: [null] }],
-          })
-        : null;
-    if (pm) validatePm(this.config, pm);
-    const repoPath = await resolveRepository(input.repo, workflow === 'pm');
+    const pm: PmConfig = input.pm ?? {
+      agentId: input.implementer ?? DEFAULT_AGENT,
+      model: modelOrNull(input.implementerModel),
+      effort: effortOrNull(input.implementerEffort),
+      workers: [{ agentId: input.implementer ?? DEFAULT_AGENT, models: [null] }],
+    };
+    validatePm(this.config, pm);
+    const repoPath = await resolveRepository(input.repo, true);
     const folder = await inspectFolder(repoPath);
     // Bootstrap in place so existing, untracked project files remain visible to workers.
-    const bootstrap = workflow === 'pm' && !folder.hasCommits;
+    const bootstrap = !folder.hasCommits;
     if (bootstrap) workspace = 'base';
     const project = loadProjectConfig(repoPath);
     const contextPolicy = {
@@ -689,56 +565,15 @@ export class Harness {
       }),
     };
     resolveThresholds(contextPolicy);
-    const mode = workflow === 'pm' ? 'single' : (input.mode ?? 'single');
     const verifyCommand = input.verifyCommand?.trim() || project.verifyCommand || null;
     const acceptance = optionalText(input.acceptance, 'acceptance')?.trim() || null;
-    // Every new task agrees its spec before implementation, even with supplied criteria.
-    const confirmPlan = true;
     const allowedTools = input.allowedTools ?? project.allowedTools ?? DEFAULT_ALLOWED_TOOLS;
     assertToolRules(allowedTools);
-    const implementer = pm?.agentId ?? input.implementer ?? DEFAULT_AGENT;
-    // The default stands in only for another agent; a task it implements has no fallback.
-    const defaultFallback = this.config.defaultImplementerFallback;
-    const agents: TaskAgents = {
-      implementer,
-      implementerFallback:
-        input.implementerFallback !== undefined
-          ? input.implementerFallback
-          : defaultFallback === implementer
-            ? null
-            : defaultFallback,
-      reviewer: input.reviewer === undefined ? this.config.defaultReviewer : input.reviewer,
-      maxReviewRounds: DEFAULT_REVIEW_ROUNDS,
-      implementerModel: modelOrNull(input.implementerModel),
-      implementerEffort: effortOrNull(input.implementerEffort),
-      implementerFallbackModel: modelOrNull(input.implementerFallbackModel),
-      implementerFallbackEffort: effortOrNull(input.implementerFallbackEffort),
-      reviewerModel: modelOrNull(input.reviewerModel),
-      reviewerEffort: effortOrNull(input.reviewerEffort),
-      spec: input.spec ?? null,
-      specModel: modelOrNull(input.specModel),
-      specEffort: effortOrNull(input.specEffort),
-      tester: input.tester ?? null,
-      testerModel: modelOrNull(input.testerModel),
-      testerEffort: effortOrNull(input.testerEffort),
-      designer: input.designer ?? null,
-      designerModel: modelOrNull(input.designerModel),
-      designerEffort: effortOrNull(input.designerEffort),
-    };
-    if (workflow === 'pm') {
-      agents.reviewer = null;
-      agents.spec = null;
-      agents.tester = null;
-      agents.designer = null;
-      agents.implementerFallback = null;
-    }
-    this.checkProfiles(agents);
     const title = input.title ?? firstLine(input.prompt);
     const translation =
       branchName(0, title) === 'hb/0' ? await draftSlug(this.localAi, title) : null;
     const task = this.store.createTask({
       ...(translation ?? {}),
-      workflow,
       pm,
       title,
       prompt: input.prompt,
@@ -749,30 +584,20 @@ export class Harness {
           : 'main'
         : (input.baseRef ?? project.baseRef ?? (await currentRef(repoPath))),
       workspace,
-      mode,
-      verifyCommand:
-        workflow === 'pm' ? verifyCommand : mode === 'loop' || agents.tester ? verifyCommand : null,
+      verifyCommand,
       acceptance,
-      confirmPlan,
+      // Every new task agrees its spec before implementation, even with supplied criteria.
+      confirmPlan: true,
       contextPolicy,
-      permission: {
-        // A loop session is told to run the verify command, so it must be allowed to.
-        allowedTools:
-          (mode === 'loop' || agents.tester) && verifyCommand
-            ? withTool(allowedTools, `Bash(${verifyCommand})`)
-            : allowedTools,
-        skipPermissions: workflow === 'pm' ? false : (input.skipPermissions ?? false),
-        autoApprove: workflow === 'pm' ? false : (input.autoApprove ?? true),
-      },
-      agents,
+      permission: { allowedTools },
+      agents: { implementer: pm.agentId },
     });
     this.emit({ type: 'task', taskId: task.id, status: task.status });
     return task;
   }
 
   /**
-   * Puts a task in line to run. A task in review is sent back to work with the last review's
-   * feedback and fresh review rounds. Throws when it is missing, running, queued or done,
+   * Puts a task in line to run. Throws when it is missing, running, queued or done,
    * or it works on the base while another such task holds the same repository folder.
    */
   queueTask(id: number): Task {
@@ -792,12 +617,6 @@ export class Harness {
     }
     if (task.workspace === 'base') this.assertFolderFree(task);
     if (task.status === 'paused_safety') this.tokenWatch.clear(id);
-    if (task.status === 'review') {
-      this.workflow.sendBack(id);
-      this.notice(id, 'sent back to work by you; review rounds start again');
-    } else if (task.status !== 'paused_safety') {
-      this.workflow.resetImplementerProgress(id);
-    }
     const queued = this.setStatus(id, 'queued', {
       resumeAt: null,
       deferred: !this.hasApprovedSpec(task),
@@ -807,11 +626,10 @@ export class Harness {
   }
 
   /**
-   * Plans a draft's spec with its agent without building: the discussion runs as for a
-   * queued task, but the approved task waits as `pending`. A task that already has a spec
-   * (one reopened from done, say) asks the spec author for `message`, the change wanted;
-   * a loop task with an approved plan has the planner revise it, with or without `message`.
-   * Throws when the task is not a draft, or a single task with a spec has no message.
+   * Plans a draft's spec with its PM without building: the discussion runs as for a queued
+   * task, but the approved task waits as `pending`. A task whose spec was approved before
+   * (one reopened from done, say) is discussed again, with `message` as the change wanted.
+   * Throws when the task is not a draft.
    */
   planTask(id: number, message?: string): Task {
     this.assertTaskOperationFree(id);
@@ -820,34 +638,16 @@ export class Harness {
       throw new Error(`task ${id} is ${task.status}; only a draft can be planned`);
     }
     if (task.workspace === 'base') this.assertFolderFree(task);
-    if (task.workflow === 'pm') {
-      if (message?.trim() || this.store.lastEvent(id, 'criteria_approved')) {
-        const text =
-          message?.trim() || 'Discuss the specification again before further implementation.';
-        this.store.appendEvent(id, null, 'pm_user', { text });
-        this.store.appendEvent(id, null, 'pm_answered', { discussing: true });
-        this.store.appendEvent(id, null, 'criteria', {
-          criteria: task.acceptance,
-          reply: text,
-          questions: [],
-        });
-      }
-      this.store.updateTask(id, { deferred: true, confirmPlan: true });
-      const queued = this.setStatus(id, 'queued', { resumeAt: null });
-      this.tick();
-      return queued;
-    }
-    const hasSpec = task.mode === 'single' && !!this.workflow.specFile(id);
-    if (task.mode === 'loop' && this.workflow.hasPlan(id)) {
-      // The planner revises the approved plan in its own conversation, then waits for approval.
-      const text = message?.trim() || 'The user wants to discuss the plan again.';
-      this.store.appendEvent(id, null, 'plan_reopened', { message: text });
-      this.store.appendEvent(id, null, 'plan_feedback', { message: text });
-      this.workflow.resetImplementerProgress(id);
-    } else if (hasSpec) {
-      this.workflow.requestSpecRevision(id, message ?? '', 'queued');
-    } else {
-      this.workflow.resetImplementerProgress(id);
+    if (message?.trim() || this.store.lastEvent(id, 'criteria_approved')) {
+      const text =
+        message?.trim() || 'Discuss the specification again before further implementation.';
+      this.store.appendEvent(id, null, 'pm_user', { text });
+      this.store.appendEvent(id, null, 'pm_answered', { discussing: true });
+      this.store.appendEvent(id, null, 'criteria', {
+        criteria: task.acceptance,
+        reply: text,
+        questions: [],
+      });
     }
     this.store.updateTask(id, { deferred: true, confirmPlan: true });
     const queued = this.setStatus(id, 'queued', { resumeAt: null });
@@ -857,8 +657,7 @@ export class Harness {
 
   /**
    * Puts a task in the pending line: the harness starts it by itself, one at a time, when
-   * its agent's quota allows. A task in review or done goes back to work with fresh review
-   * rounds. Throws when the task is a draft without agreed criteria, is not at rest, or
+   * its agent's quota allows. Throws when the task is a draft without agreed criteria, is not at rest, or
    * works on the base while another such task holds the folder.
    */
   pendTask(id: number): Task {
@@ -875,23 +674,12 @@ export class Harness {
       throw new Error(`task ${id} needs spec approval; discuss it first`);
     }
     if (task.status === 'pending') return task;
-    this.prepareForRestart(task);
     this.putAtPendingEnd(task);
     return this.setStatus(id, 'pending', { resumeAt: null, deferred: false });
   }
 
-  /** Legacy work already started keeps its execution eligibility. */
   private hasApprovedSpec(task: Task): boolean {
-    return !!(
-      (this.store.lastEvent(
-        task.id,
-        task.mode === 'loop' ? 'plan_approved' : 'criteria_approved',
-      ) &&
-        !this.store.planReopened(task.id)) ||
-      (!task.deferred &&
-        ((task.worktreePath && !this.workflow.isPlanningSession(task)) ||
-          (!task.confirmPlan && task.status !== 'backlog')))
-    );
+    return !!this.store.lastEvent(task.id, 'criteria_approved');
   }
 
   /** Inserts a pending task before another one, or at the end when `beforeId` is null. */
@@ -947,14 +735,7 @@ export class Harness {
       throw new Error(`task ${id} is ${task.status} and cannot be moved to draft`);
     }
     if (this.running.has(id)) throw new Error(`task ${id} is running; stop it first`);
-    this.prepareForRestart(task);
     return this.setStatus(id, 'backlog', { resumeAt: null, deferred: false });
-  }
-
-  /** Counts review rounds afresh for work taken up again after review or completion. */
-  private prepareForRestart(task: Task): void {
-    if (task.status === 'review' || task.status === 'done') this.workflow.sendBack(task.id);
-    else this.workflow.resetImplementerProgress(task.id);
   }
 
   /**
@@ -1019,37 +800,6 @@ export class Harness {
     return task;
   }
 
-  /** Converts an idle legacy task without rewriting its history or resuming old approvals. */
-  convertToPm(id: number, pm: PmConfig): Task {
-    const task = this.requireTask(id);
-    if (task.workflow === 'pm') throw new Error('Task already uses PM workflow');
-    if (
-      !['stopped', 'failed', 'backlog', 'review'].includes(task.status) ||
-      this.running.has(id) ||
-      this.permissionRequests(id).length
-    )
-      throw new Error('Stop the task and resolve pending permissions before conversion');
-    validatePm(this.config, pm);
-    this.store.appendEvent(id, null, 'pm_converted', {
-      acceptance: task.acceptance,
-      specFile: this.specFile(id),
-      recentNotes: this.store
-        .eventsOfKind(id, 'role_note')
-        .slice(-3)
-        .map((e) => e.data),
-    });
-    if (task.acceptance && this.hasApprovedSpec(task))
-      this.store.appendEvent(id, null, 'criteria_approved', { criteria: task.acceptance });
-    this.store.updateTask(id, {
-      workflow: 'pm',
-      mode: 'single',
-      pm,
-      agents: { ...task.agents, implementer: pm.agentId },
-      permission: { ...task.permission, skipPermissions: false, autoApprove: false },
-    });
-    return this.setStatus(id, 'stopped');
-  }
-
   /** Changes an initial PM discussion's folder without moving or deleting project files. */
   async setRepository(id: number, repo: string): Promise<Task> {
     const check = () => {
@@ -1104,7 +854,6 @@ export class Harness {
   setPm(id: number, pm: PmConfig): Task {
     const task = this.requireTask(id);
     if (
-      task.workflow !== 'pm' ||
       this.running.has(id) ||
       !['stopped', 'failed', 'backlog', 'review', 'done'].includes(task.status)
     )
@@ -1116,57 +865,6 @@ export class Harness {
     });
     this.emit({ type: 'task', taskId: id, status: next.status });
     return next;
-  }
-
-  /**
-   * Changes who works on a task and with which models and efforts; fields left out stay as
-   * they are. A role whose model changes loses its effort unless the update sets one too,
-   * since the new model may not offer it. Takes effect from its next session, so models and
-   * efforts may change while a session is open, but the agents (and so the provider) may
-   * not. Throws when an agent changes while the task runs, a profile is not configured or
-   * a model or effort id is invalid; nothing changes then.
-   */
-  setAgents(id: number, update: AgentsUpdate): Task {
-    if (this.requireTask(id).workflow === 'pm') throw new Error('Use PM settings for this task');
-    const task = this.requireTask(id);
-    const swapsAgent =
-      (update.implementer !== undefined && update.implementer !== task.agents.implementer) ||
-      (update.reviewer !== undefined && update.reviewer !== task.agents.reviewer) ||
-      (update.spec !== undefined && update.spec !== (task.agents.spec ?? null)) ||
-      (update.tester !== undefined && update.tester !== (task.agents.tester ?? null)) ||
-      (update.designer !== undefined && update.designer !== (task.agents.designer ?? null));
-    if (swapsAgent && (this.running.has(id) || task.status === 'running')) {
-      throw new Error(`task ${id} is running; stop it before changing its agents`);
-    }
-    const agents: TaskAgents = { ...task.agents };
-    if (update.implementer !== undefined) agents.implementer = update.implementer;
-    if (
-      update.implementerFallback !== undefined &&
-      update.implementerFallback !== (agents.implementerFallback ?? null)
-    ) {
-      agents.implementerFallback = update.implementerFallback;
-      // Its model and effort were another platform's ids; an update may set new ones.
-      agents.implementerFallbackModel = null;
-      agents.implementerFallbackEffort = null;
-    }
-    if (update.reviewer !== undefined) agents.reviewer = update.reviewer;
-    if (update.spec !== undefined) agents.spec = update.spec;
-    if (update.tester !== undefined) agents.tester = update.tester;
-    if (update.designer !== undefined) agents.designer = update.designer;
-    for (const [modelKey, effortKey] of ROLE_MODEL_EFFORT) {
-      const model = update[modelKey];
-      if (model !== undefined) {
-        const next = modelOrNull(model);
-        if (next !== (agents[modelKey] ?? null)) agents[effortKey] = null;
-        agents[modelKey] = next;
-      }
-      const effort = update[effortKey];
-      if (effort !== undefined) agents[effortKey] = effortOrNull(effort);
-    }
-    this.checkProfiles(agents);
-    const updated = this.store.updateTask(id, { agents });
-    this.emit({ type: 'task', taskId: id, status: updated.status });
-    return updated;
   }
 
   /** Updates a task's context budget; an active turn uses it from the next session. */
@@ -1182,21 +880,6 @@ export class Harness {
     }
     resolveThresholds(policy);
     const updated = this.store.updateTask(id, { contextPolicy: policy });
-    this.emit({ type: 'task', taskId: id, status: updated.status });
-    return updated;
-  }
-
-  /**
-   * Turns auto-approve on or off for a task. Takes effect from the next tool the agent asks
-   * about, also while it runs.
-   */
-  setAutoApprove(id: number, on: boolean): Task {
-    if (this.requireTask(id).workflow === 'pm' && on)
-      throw new Error('PM tasks route unlisted permissions to the PM');
-    const task = this.requireTask(id);
-    const updated = this.store.updateTask(id, {
-      permission: { ...task.permission, autoApprove: on },
-    });
     this.emit({ type: 'task', taskId: id, status: updated.status });
     return updated;
   }
@@ -1266,7 +949,6 @@ export class Harness {
       if (task.workspace === 'worktree' && task.worktreePath) {
         await this.discardWorktree(task.repoPath, task.worktreePath);
       }
-      await rm(this.evidenceDir(id), { recursive: true, force: true });
       await this.discardTaskScratch(task);
       this.store.deleteTask(id);
       this.tokenWatch.clear(id);
@@ -1276,9 +958,51 @@ export class Harness {
     }
   }
 
+  /** Tasks of the retired kanban and Loop workflows; they wait for the user to delete them. */
+  legacyTasks(): LegacyTask[] {
+    return this.store.legacyTasks().map(({ id, title, status, repoPath }) => ({
+      id,
+      title,
+      status,
+      repoPath,
+    }));
+  }
+
   /**
-   * Sends the user's reply on a proposed plan (a loop task's features or a single task's
-   * acceptance criteria) back to the agent, which revises it in the same conversation.
+   * Deletes every task of the retired kanban and Loop workflows with its history, worktree
+   * and scratch folders, after copying the whole database to `backups/` in the data
+   * directory. Branches are kept, as for {@link deleteTask}. Returns the backup's path, or
+   * `null` when there was nothing to delete. Throws when the backup cannot be written;
+   * nothing is deleted then. A worktree git cannot remove is reported and left in place.
+   */
+  async deleteLegacyTasks(): Promise<string | null> {
+    const tasks = this.store.legacyTasks();
+    if (tasks.length === 0) return null;
+    const backup = path.join(
+      this.config.dataDir,
+      'backups',
+      `harness-before-legacy-removal-${Date.now()}.db`,
+    );
+    this.store.backup(backup);
+    for (const task of tasks) {
+      if (task.workspace === 'worktree' && task.worktreePath) {
+        try {
+          await this.discardWorktree(task.repoPath, task.worktreePath);
+        } catch (err) {
+          console.warn(
+            `could not remove the worktree of old task ${task.id}: ${(err as Error).message}`,
+          );
+        }
+      }
+      await this.discardTaskScratch(task);
+      this.store.deleteTask(task.id);
+    }
+    return backup;
+  }
+
+  /**
+   * Sends the user's reply on the proposed spec back to the PM, which revises it in the same
+   * conversation.
    * Throws unless the task is waiting for approval.
    */
   planFeedback(id: number, message: string): Task {
@@ -1287,82 +1011,23 @@ export class Harness {
       throw new Error(`task ${id} is ${task.status}, not waiting for plan approval`);
     }
     if (!message.trim()) throw new Error('feedback is empty');
-    if (task.workflow === 'pm') {
-      this.store.appendEvent(id, null, 'pm_user', { text: message.trim() });
-      this.store.appendEvent(id, null, 'pm_answered', { feedback: true });
-      const next = this.setStatus(id, 'queued');
-      this.tick();
-      return next;
-    }
-    const change = this.workflow.specChange(id);
-    if (change) {
-      // A reply to a proposed spec change goes to the spec author, who proposes it again.
-      this.workflow.requestSpecRevision(id, message, change.onReject);
-    } else {
-      this.store.appendEvent(id, null, 'plan_feedback', { message: message.trim() });
-    }
-    const queued = this.setStatus(id, 'queued');
-    this.tick();
-    return queued;
-  }
-
-  /**
-   * Approves the plan in the worktree and adds the task to Pending. The verify command is the given one or the
-   * task's own; the planner's suggestion is never used unless the user passes it here.
-   * Throws when the task is not waiting for approval, no command is given, or the feature
-   * list is invalid.
-   */
-  approvePlan(id: number, verifyCommand?: string): Task {
-    const task = this.requireTask(id);
-    if (task.status !== 'awaiting_approval') {
-      throw new Error(`task ${id} is ${task.status}, not waiting for plan approval`);
-    }
-    const command = verifyCommand?.trim() || task.verifyCommand;
-    if (!command) {
-      const proposal = this.store.lastEvent(id, 'plan')?.data as PlanProposal | undefined;
-      const hint = proposal?.suggestedVerify
-        ? `; the planner suggested: ${proposal.suggestedVerify}`
-        : '';
-      throw new Error(`choose a verify command to start building${hint}`);
-    }
-    const { features } = readPlan(task.worktreePath!);
-    const others = task.permission.allowedTools.filter(
-      (rule) => rule !== `Bash(${task.verifyCommand})`,
-    );
-    this.store.updateTask(id, {
-      verifyCommand: command,
-      permission: { ...task.permission, allowedTools: withTool(others, `Bash(${command})`) },
-    });
-    const approval: PlanApproval = { verifyCommand: command, features };
-    this.store.appendEvent(id, null, 'plan_approved', approval);
-    // The approved list is the baseline later sessions may not drop features from. A plan
-    // approved again keeps its verified count, capped at the features still marked passing:
-    // only a count is recorded, not which features were verified.
-    const previous = this.store.lastEvent(id, 'features')?.data as FeatureSnapshot | undefined;
-    const stillPassing = features.filter((f) => f.passes).length;
-    const verifiedPassing = Math.min(previous?.verifiedPassing ?? 0, stillPassing);
-    const baseline: FeatureSnapshot = { features, verify: null, verifiedPassing };
-    this.store.appendEvent(id, null, 'features', baseline);
-    this.notice(id, `plan approved: ${features.length} features, verify with ${command}`);
-    this.putAtPendingEnd(task);
-    const next = this.setStatus(id, 'pending', { deferred: false });
+    this.store.appendEvent(id, null, 'pm_user', { text: message.trim() });
+    this.store.appendEvent(id, null, 'pm_answered', { feedback: true });
+    const next = this.setStatus(id, 'queued');
     this.tick();
     return next;
   }
 
   /**
-   * Approves a single task's acceptance criteria and adds it to Pending.
-   * `criteria` replaces the proposed ones, e.g. after the user edited them. Throws when the
-   * task is not a single task waiting for approval, or there are no criteria to approve.
+   * Approves the PM's proposed acceptance criteria and adds the task to Pending.
+   * `criteria` replaces the proposed ones, e.g. after the user edited them. Throws when no
+   * spec is waiting for approval, or there are no criteria to approve.
    */
   approveCriteria(id: number, criteria?: string): Task {
     const task = this.requireTask(id);
-    if (task.workflow === 'pm' && pmQuestion(this.store, id)?.kind !== 'spec')
+    if (pmQuestion(this.store, id)?.kind !== 'spec')
       throw new Error('No PM specification is waiting for approval');
-    if (task.status === 'awaiting_approval' && this.workflow.specChange(id)) {
-      return this.approveSpecChange(id, criteria);
-    }
-    if (task.mode !== 'single' || task.status !== 'awaiting_approval') {
+    if (task.status !== 'awaiting_approval') {
       throw new Error(`task ${id} is not waiting for its acceptance criteria to be approved`);
     }
     const agreed =
@@ -1371,8 +1036,7 @@ export class Harness {
     this.store.updateTask(id, { acceptance: agreed });
     const approval: CriteriaApproval = { criteria: agreed };
     this.store.appendEvent(id, null, 'criteria_approved', approval);
-    if (task.workflow === 'pm')
-      this.store.appendEvent(id, null, 'pm_answered', { approved: agreed });
+    this.store.appendEvent(id, null, 'pm_answered', { approved: agreed });
     this.notice(id, 'acceptance criteria approved');
     this.putAtPendingEnd(task);
     const next = this.setStatus(id, 'pending', { deferred: false });
@@ -1380,330 +1044,55 @@ export class Harness {
     return next;
   }
 
-  /** Latest proposed criteria of a single task, until they are approved. */
+  /** The PM's latest proposed criteria, while they wait for approval. */
   criteriaProposal(task: Task): CriteriaProposal | null {
-    if (task.workflow === 'pm')
-      return pmQuestion(this.store, task.id)?.kind === 'spec'
-        ? ((this.store.lastEvent(task.id, 'criteria')?.data as CriteriaProposal) ?? null)
-        : null;
-    return this.workflow.criteriaProposal(task);
+    return pmQuestion(this.store, task.id)?.kind === 'spec'
+      ? ((this.store.lastEvent(task.id, 'criteria')?.data as CriteriaProposal) ?? null)
+      : null;
   }
 
-  /**
-   * Asks the spec author to propose a change to the spec of a single task that is already
-   * being built. The task then waits for the user's approval as it did for the first spec.
-   * A running task is asked once its current session ends; a task in review, stopped or
-   * failed goes back in line for it. Throws when the task has no spec file yet, is waiting
-   * for an approval or done, the message is empty, or it works on the base while another
-   * task holds the folder.
-   */
+  /** Passes the user's request to change an approved spec on to the PM, as a chat message. */
   requestSpecRevision(id: number, message: string): Task {
-    if (this.requireTask(id).workflow === 'pm')
-      return this.chat(id, `The user requests a specification revision: ${message}`);
-    const task = this.requireTask(id);
-    if (task.mode !== 'single' || !this.workflow.specFile(id)) {
-      throw new Error(`task ${id} has no spec file to change`);
-    }
-    if (['backlog', 'awaiting_approval', 'done'].includes(task.status)) {
-      throw new Error(`task ${id} is ${task.status}; a spec change needs work under way`);
-    }
-    const text = optionalText(message, 'message') ?? '';
-    const idle = !this.running.has(id) && ['review', 'stopped', 'failed'].includes(task.status);
-    if (idle && task.workspace === 'base') this.assertFolderFree(task);
-    this.workflow.requestSpecRevision(id, text, task.status);
-    if (!idle) {
-      this.emit({ type: 'task', taskId: id, status: task.status });
-      return this.requireTask(id);
-    }
-    // The change may need more work, so the reviewer's and tester's rounds count afresh.
-    if (task.status === 'review') this.workflow.sendBack(id);
-    const queued = this.setStatus(id, 'queued', { resumeAt: null });
-    this.tick();
-    return queued;
+    return this.chat(id, `The user requests a specification revision: ${message}`);
   }
 
   /**
-   * Approves the waiting spec change: its criteria (or `criteria`, e.g. after the user
-   * edited them) become the task's, the spec file is rewritten and committed before the next
-   * session, and the implementer goes on against them. Throws when no change is waiting or
-   * there are no criteria to approve.
-   */
-  approveSpecChange(id: number, criteria?: string): Task {
-    const task = this.requireSpecChange(id);
-    const decision = this.workflow.decideSpecChange(task, true, optionalText(criteria, 'criteria'));
-    this.store.updateTask(id, { acceptance: decision.criteria });
-    this.notice(id, 'spec change approved; revising the spec');
-    const next = this.setStatus(id, 'queued');
-    this.tick();
-    return next;
-  }
-
-  /**
-   * Rejects the waiting spec change: the spec file and criteria stay as they are, and the
-   * task goes back to where it was, the implementer's work or review. Throws when no change
-   * is waiting.
-   */
-  rejectSpecChange(id: number): Task {
-    const task = this.requireSpecChange(id);
-    const { onReject } = this.workflow.specChange(id)!;
-    this.workflow.decideSpecChange(task, false);
-    this.notice(id, 'spec change rejected; the spec stays as it is');
-    // A change asked for in Draft that is rejected leaves the task in Draft, not building.
-    const next = this.setStatus(id, task.deferred && onReject === 'queued' ? 'backlog' : onReject);
-    if (onReject === 'queued') this.tick();
-    return next;
-  }
-
-  private requireSpecChange(id: number): Task {
-    const task = this.requireTask(id);
-    if (task.status !== 'awaiting_approval' || !this.workflow.specChange(id)) {
-      throw new Error(`task ${id} has no spec change waiting for a decision`);
-    }
-    return task;
-  }
-
-  /**
-   * Writes `message` into the task's latest implementer conversation and runs the agent
-   * until it replies, as if typed in that session: it may edit files, its tool rules and
-   * permission prompts apply, and nothing moves on in the workflow. The task then returns
-   * to the status it had. After the user switched the implementer to another agent, that
-   * agent answers in a new conversation instead.
-   * While the task is busy (running, queued, waiting for quota or approval) the message is
-   * kept as pending instead and sent when the current step ends; see {@link pendingChat}.
-   * Throws when the message is empty, or the task is idle and there is no conversation to
-   * continue, its context is full, or it works on the base while another task holds or a
-   * merge changes the same repository folder.
+   * Gives the user's message to the task's PM: while the PM spec waits for approval it is
+   * feedback on the spec; otherwise a running PM reads it on its next turn, and an idle task
+   * is queued so its PM answers. Throws when the message is empty, or an idle `base` task's
+   * folder is held by another task or a merge.
    */
   chat(id: number, message: string): Task {
     this.assertTaskOperationFree(id);
     const task = this.requireTask(id);
     const text = optionalText(message, 'message')?.trim();
     if (!text) throw new Error('message is empty');
-    if (task.workflow === 'pm') {
-      // planFeedback records the pm_user event itself; recording it here too would show the
-      // message twice in the chat.
-      if (pmQuestion(this.store, id)?.kind === 'spec') return this.planFeedback(id, text);
-      this.store.appendEvent(id, null, 'pm_user', { text });
-      // Only marks the question answered; the PM reads the text from `pm_user`.
-      this.store.appendEvent(id, null, 'pm_answered', { chat: true });
-      const pm = this.pms.get(id);
-      if (pm) {
-        pm.notify();
-        return task;
-      }
-      if (task.workspace === 'base') this.assertFolderFree(task);
-      const next = this.setStatus(id, 'queued');
-      this.tick();
-      return next;
-    }
-    if (this.running.has(id) || !CHATTABLE.includes(task.status)) {
-      this.store.appendEvent(id, null, 'chat_queued', { text } satisfies ChatQueued);
-      this.emit({ type: 'task', taskId: id, status: task.status });
+    // planFeedback records the pm_user event itself; recording it here too would show the
+    // message twice in the chat.
+    if (pmQuestion(this.store, id)?.kind === 'spec') return this.planFeedback(id, text);
+    this.store.appendEvent(id, null, 'pm_user', { text });
+    // Only marks the question answered; the PM reads the text from `pm_user`.
+    this.store.appendEvent(id, null, 'pm_answered', { chat: true });
+    const pm = this.pms.get(id);
+    if (pm) {
+      pm.notify();
       return task;
     }
     if (task.workspace === 'base') this.assertFolderFree(task);
-    const target = this.chatTarget(task);
-    if (typeof target === 'string') throw new Error(target);
-    return this.startChat(task, target, text);
+    const next = this.setStatus(id, 'queued');
+    this.tick();
+    return next;
   }
 
   /**
-   * The session `hb open` continues: the latest conversation the implementer worked in that
-   * the agent CLI saved, which is the spec session when one agent both discussed and built
-   * the task. Null before the implementer has started or for an unknown task.
+   * The session `hb open` continues: the PM's latest conversation the agent CLI saved.
+   * Null before the PM has started or for an unknown task.
    */
   implementerSessionId(taskId: number): string | null {
-    if (this.store.getTask(taskId)?.workflow === 'pm')
-      return (
-        this.store
-          .listSessions(taskId)
-          .findLast((s) => s.role === 'pm' && s.agentSessionId !== null)?.id ?? null
-      );
-    const task = this.store.getTask(taskId);
-    if (!task) return null;
     return (
-      this.workflow.implementerConversations(task).findLast((s) => s.agentSessionId !== null)?.id ??
-      null
+      this.store.listSessions(taskId).findLast((s) => s.role === 'pm' && s.agentSessionId !== null)
+        ?.id ?? null
     );
-  }
-
-  /**
-   * Messages written while the task was busy that have not been sent or cancelled yet,
-   * oldest first.
-   */
-  pendingChat(taskId: number): string[] {
-    const after = Math.max(
-      this.store.lastEvent(taskId, 'chat_message')?.id ?? 0,
-      this.store.lastEvent(taskId, 'chat_queue_cleared')?.id ?? 0,
-    );
-    return this.store
-      .eventsOfKinds(taskId, ['chat_queued'], after)
-      .map((e) => (e.data as ChatQueued).text);
-  }
-
-  /** Drops the task's pending chat messages unsent. Throws when there are none. */
-  cancelChat(id: number): Task {
-    const task = this.requireTask(id);
-    if (this.pendingChat(id).length === 0) throw new Error(`task ${id} has no pending message`);
-    this.clearPendingChat(id, { reason: 'cancelled' });
-    return task;
-  }
-
-  private clearPendingChat(taskId: number, cleared: ChatQueueCleared): void {
-    this.store.appendEvent(taskId, null, 'chat_queue_cleared', cleared);
-    this.emit({ type: 'task', taskId, status: this.requireTask(taskId).status });
-  }
-
-  /**
-   * Sends the pending messages of an idle task as one turn. A task that has stopped drops
-   * them when they cannot be sent, since nothing would change that; a queued one keeps them
-   * for after its next step, which may start a conversation they fit into. A `base` task
-   * whose folder another task holds keeps them until a later tick finds the folder free.
-   * Returns true when a reply started.
-   */
-  private deliverPendingChat(task: Task): boolean {
-    const pending = this.pendingChat(task.id);
-    if (pending.length === 0) return false;
-    if (task.workspace === 'base' && this.folderBusy(task)) return false;
-    const target = this.chatTarget(task);
-    if (typeof target === 'string') {
-      if (CHATTABLE.includes(task.status)) {
-        this.clearPendingChat(task.id, { reason: 'undeliverable', detail: target });
-        this.notice(task.id, `pending message not sent: ${target}`);
-      }
-      return false;
-    }
-    this.startChat(task, target, pending.join('\n\n'));
-    return true;
-  }
-
-  /**
-   * The conversation a chat continues, or why there is none to continue. Once the user has
-   * switched the implementer to another agent, that agent starts a new one instead, as its
-   * next workflow session would.
-   */
-  private chatTarget(task: Task): ChatTarget | string {
-    const session = this.workflow.implementerConversations(task).findLast(
-      (s) =>
-        s.agentSessionId !== null &&
-        // Codex's exec fallback reports its thread id but no context size; zero does not mean
-        // no conversation.
-        (s.contextTokens > 0 || this.config.agents[s.agentId]?.provider === 'codex'),
-    );
-    if (!session) return `task ${task.id} has no conversation to continue yet`;
-    if (session.agentId !== task.agents.implementer) {
-      return { kind: 'new', agentId: task.agents.implementer };
-    }
-    const window = session.contextWindow ?? this.workflow.contextWindow(session.agentId);
-    const thresholds = resolveThresholds(task.contextPolicy);
-    const adapter = this.adapterFor(session.agentId);
-    const canCompact =
-      adapter.capabilities.midTurnInput ||
-      (adapter.capabilities.compaction === true && !!adapter.createConnection);
-    // Match the runner: compactable conversations can continue beyond the wrap-up budget.
-    const limit =
-      canCompact && thresholds.compactPct !== null
-        ? Math.max(thresholds.hardPct, 90)
-        : thresholds.hardPct;
-    if (contextPct(session.contextTokens, window) >= limit) {
-      // hb open refuses a `base` task, so it is not suggested for one.
-      const hint = task.workspace === 'base' ? '' : `; continue it with hb open ${task.id}`;
-      return `the conversation of task ${task.id} is full${hint}`;
-    }
-    return { kind: 'resume', session };
-  }
-
-  private startChat(task: Task, target: ChatTarget, text: string): Task {
-    const session =
-      target.kind === 'resume' ? target.session : this.startChatSession(task, target.agentId);
-    const chat: ChatMessage = { text, returnTo: task.status };
-    this.store.appendEvent(task.id, session.id, 'chat_message', chat);
-    const controller = new AbortController();
-    // Registered before returning, so the scheduler and other calls see the task as busy.
-    this.running.set(task.id, controller);
-    this.setActivity(task.id, { phase: 'chatting', agentId: session.agentId });
-    const running = this.setStatus(task.id, 'running');
-    void this.runChat(task, session, target.kind === 'new', text, controller);
-    return running;
-  }
-
-  /** Records the new implementer conversation a chat opens with the task's current agent. */
-  private startChatSession(task: Task, agentId: string): Session {
-    const id = randomUUID();
-    // CLIs that assign their own ids report them in `init`; see runOne.
-    const own = this.adapterFor(agentId).capabilities.sessionIds === 'harness' ? id : null;
-    this.store.startSession(id, task.id, 'implementer', agentId, own);
-    return this.store.listSessions(task.id).find((s) => s.id === id)!;
-  }
-
-  private async runChat(
-    task: Task,
-    session: Session,
-    isNew: boolean,
-    text: string,
-    controller: AbortController,
-  ): Promise<void> {
-    let reason: ChatEnd['reason'] = 'error';
-    try {
-      // Merging removes the scratch worktree; recreate it from the current base for follow-up chat.
-      const ready = await this.ensureWorktree(task);
-      const plan: SessionPlan = {
-        role: 'implementer',
-        agentId: session.agentId,
-        access: 'edit',
-        resume: isNew ? null : session,
-        prompt: isNew ? this.workflow.chatTakeoverPrompt(ready, text) : text,
-      };
-      const adapter = this.adapterFor(session.agentId);
-      await adapter.ensureReady?.();
-      const outcome = await this.runOne(ready, session.id, plan, adapter, controller.signal, true)
-        // Before the task returns to its status and may let go of the folder.
-        .finally(async () => {
-          await this.endOnBase(ready);
-          await this.workflow.refreshAfterChat(ready);
-        });
-      reason = outcome.reason;
-    } catch (err) {
-      this.notice(task.id, `chat failed: ${(err as Error).message}`);
-    } finally {
-      this.dropPermissions(task.id);
-      this.running.delete(task.id);
-      this.pms.delete(task.id);
-      this.activities.delete(task.id);
-      const chat = this.unansweredChat(task.id);
-      if (this.requireTask(task.id).status === 'paused_safety') reason = 'safety_pause';
-      // A resumed conversation keeps how its own session ended; a new one ends with the chat.
-      if (isNew) this.store.endSession(session.id, reason);
-      if (chat) this.endChat(task.id, session.id, chat.message.returnTo, reason);
-      if (this.timer) this.tick();
-    }
-  }
-
-  /** The latest chat message when its reply has not ended yet. */
-  private unansweredChat(
-    taskId: number,
-  ): { sessionId: string | null; message: ChatMessage } | null {
-    const message = this.store.lastEvent(taskId, 'chat_message');
-    const end = this.store.lastEvent(taskId, 'chat_end');
-    if (!message || (end && end.id > message.id)) return null;
-    return { sessionId: message.sessionId, message: message.data as ChatMessage };
-  }
-
-  private endChat(
-    taskId: number,
-    sessionId: string | null,
-    returnTo: TaskStatus,
-    reason: ChatEnd['reason'],
-  ): void {
-    this.store.appendEvent(taskId, sessionId, 'chat_end', { reason } satisfies ChatEnd);
-    if (!this.store.getTask(taskId)) return;
-    if (reason === 'safety_pause') {
-      this.setStatus(taskId, 'paused_safety', { resumeAt: null });
-      return;
-    }
-    this.setStatus(taskId, returnTo);
-    // A spec change asked for during the chat would otherwise wait in review forever.
-    this.workflow.reviseAfterStep(taskId);
   }
 
   /**
@@ -1789,10 +1178,9 @@ export class Harness {
     // awaited before queueing, so the agent finds the conflict markers.
     await startMerge(dir, task.baseRef);
     this.store.appendEvent(task.id, null, 'merge_conflict', conflict);
-    if (task.workflow === 'pm')
-      this.store.appendEvent(task.id, null, 'pm_merge_conflict', {
-        message: `The user requested merging into ${task.baseRef}. Resolve conflicts in ${files.join(', ')} using a worker, verify and review the result again.`,
-      });
+    this.store.appendEvent(task.id, null, 'pm_merge_conflict', {
+      message: `The user requested merging into ${task.baseRef}. Resolve conflicts in ${files.join(', ')} using a worker, verify and review the result again.`,
+    });
     this.notice(
       task.id,
       `merging ${task.baseRef} conflicts in ${files.length} files; agent resolves`,
@@ -1823,10 +1211,9 @@ export class Harness {
   /** Keeps user operations independent from PM conversation state; execution rechecks git. */
   taskOperations(id: number): TaskOperations {
     const task = this.requireTask(id);
-    const pm = task.workflow === 'pm';
     const approved = this.store.lastEvent(id, 'criteria_approved');
     const proposed = this.store.lastEvent(id, 'criteria');
-    const specPending = pm && (!approved || approved.id < (proposed?.id ?? 0));
+    const specPending = !approved || approved.id < (proposed?.id ?? 0);
     const busy =
       this.running.has(id) ||
       this.merging.has(id) ||
@@ -1842,7 +1229,6 @@ export class Harness {
         : null;
     const holder = this.folderHolder(task.repoPath, id);
     const mergeReason =
-      (!pm && task.status !== 'review' ? `task ${id} is ${task.status}, not review` : null) ??
       common ??
       (task.workspace === 'base'
         ? `task ${id} works directly on ${task.baseRef}, so there is nothing to merge; mark it done`
@@ -1855,11 +1241,11 @@ export class Harness {
               : null);
     const completeReason =
       common ??
-      (!(COMPLETABLE.includes(task.status) || (pm && task.status === 'awaiting_approval'))
+      (!(COMPLETABLE.includes(task.status) || task.status === 'awaiting_approval')
         ? `task ${id} is ${task.status}; only a task in review, failed or stopped can be marked done`
         : null);
     const repositoryReason =
-      !pm || approved || this.store.lastEvent(id, 'pm_work')
+      approved || this.store.lastEvent(id, 'pm_work')
         ? 'Project folder can only change before the first specification approval'
         : this.running.has(id) ||
             this.merging.has(id) ||
@@ -1872,21 +1258,17 @@ export class Harness {
           : null;
     return {
       repository: {
-        visible: pm,
+        visible: true,
         enabled: !repositoryReason,
         reason: repositoryReason,
       },
       merge: {
-        visible:
-          task.workspace !== 'base' &&
-          !!task.branch &&
-          !!task.worktreePath &&
-          (pm || task.status === 'review'),
+        visible: task.workspace !== 'base' && !!task.branch && !!task.worktreePath,
         enabled: !mergeReason,
         reason: mergeReason,
       },
       complete: {
-        visible: task.status !== 'done' && (pm || COMPLETABLE.includes(task.status)),
+        visible: task.status !== 'done',
         enabled: !completeReason,
         reason: completeReason,
       },
@@ -1971,7 +1353,7 @@ export class Harness {
       .catch((error: Error) => this.notice(id, `Workspace cleanup failed: ${error.message}`));
   }
 
-  private async discardTaskScratch(task: Task): Promise<void> {
+  private async discardTaskScratch(task: Pick<Task, 'id' | 'repoPath'>): Promise<void> {
     const workers = path.join(this.config.dataDir, 'workers', String(task.id));
     const entries = existsSync(workers) ? await readdir(workers) : [];
     for (const entry of entries) {
@@ -1981,7 +1363,8 @@ export class Harness {
     }
     for (const dir of [
       workers,
-      ...['review-scratch', 'pm-secretary'].map((name) =>
+      // `evidence` only exists for tasks of the retired kanban workflow.
+      ...['review-scratch', 'pm-secretary', 'evidence'].map((name) =>
         path.join(this.config.dataDir, name, String(task.id)),
       ),
     ])
@@ -2017,11 +1400,6 @@ export class Harness {
     }
     const last = { from: task.startCommit!, to: task.endCommit };
     return { closed: [...task.priorSpans, last], liveFrom: null };
-  }
-
-  /** The task's notes file: what each role reported, kept even after the worktree is gone. */
-  notes(id: number): TaskNotes {
-    return { markdown: this.workflow.renderedNotes(this.requireTask(id)) };
   }
 
   /**
@@ -2078,7 +1456,6 @@ export class Harness {
     }
     for (const task of this.store.listTasks()) {
       if (
-        task.workflow === 'pm' &&
         task.status === 'waiting_quota' &&
         !this.agentBlocked(task.pm!.agentId, now) &&
         !quotaHeld(pmWork(this.store, task.id), task.pm!, (agentId) =>
@@ -2087,23 +1464,7 @@ export class Harness {
       )
         this.setStatus(task.id, 'queued', { resumeAt: null });
     }
-    // A task with a fallback goes on as soon as either agent has quota, not at one's reset.
-    for (const task of this.store.listTasks()) {
-      if (
-        task.status === 'waiting_quota' &&
-        task.agents.implementerFallback &&
-        !this.nextSessionBlocked(task, now)
-      ) {
-        this.setStatus(task.id, 'queued', { resumeAt: null });
-      }
-    }
     this.promotePending(now);
-    // Like a message written to an idle task, these do not wait for a free slot.
-    for (const task of this.store.listTasks()) {
-      if (CHATTABLE.includes(task.status) && !this.running.has(task.id)) {
-        this.deliverPendingChat(task);
-      }
-    }
     // A task waits only when the provider of its next session is short of quota.
     const ready = this.store
       .listTasks()
@@ -2111,10 +1472,8 @@ export class Harness {
         (t) =>
           !this.cleaning.has(t.id) && (t.status !== 'queued' || !this.nextSessionBlocked(t, now)),
       );
-    const next = startable(ready, this.running, this.config.maxConcurrent);
-    // Pending messages take the task's turn; its workflow goes on once the reply ends.
-    for (const task of next) {
-      if (!this.deliverPendingChat(task)) void this.runTask(task);
+    for (const task of startable(ready, this.running, this.config.maxConcurrent)) {
+      void this.runTask(task);
     }
   }
 
@@ -2147,14 +1506,12 @@ export class Harness {
     }
   }
 
+  /** A spec discussion always runs; after approval the PM waits for its platform's quota. */
   private nextSessionBlocked(task: Task, now: number): boolean {
-    if (task.workflow === 'pm')
-      return (
-        !!this.store.lastEvent(task.id, 'criteria_approved') &&
-        this.agentBlocked(task.pm!.agentId, now)
-      );
-    if (this.workflow.isPlanningSession(task)) return false;
-    return this.agentBlocked(this.workflow.nextAgentId(task), now);
+    return (
+      !!this.store.lastEvent(task.id, 'criteria_approved') &&
+      this.agentBlocked(task.pm!.agentId, now)
+    );
   }
 
   /** The agent profile's platform is out of quota; never for an unknown profile. */
@@ -2214,7 +1571,7 @@ export class Harness {
 
   /**
    * Records a refusal whose usage figures do not show it, so the platform counts as out of
-   * quota (and a fallback implementer takes over) until the reading's reset, or the retry
+   * quota until the reading's reset, or the retry
    * interval when it has none still ahead. A reading taken before the refusal (Codex writes
    * one per model call) still says requests are allowed, and a PM task would otherwise be
    * started again at once, only to be refused again.
@@ -2238,11 +1595,6 @@ export class Harness {
     return quota;
   }
 
-  /** Where the git output for a reviewer without `readOnlyGit` is written (`reviewEvidence`). */
-  private evidenceDir(taskId: number): string {
-    return path.join(this.config.dataDir, 'evidence', String(taskId));
-  }
-
   private profilesOf(provider: AgentProvider): string[] {
     return Object.entries(this.config.agents)
       .filter(([, profile]) => profile.provider === provider)
@@ -2255,102 +1607,56 @@ export class Harness {
     try {
       const ready = await this.ensureWorktree(task);
       try {
-        if (ready.workflow === 'pm') {
-          const pm = new PmWorkflow(
-            {
-              store: this.store,
-              config: this.config,
-              localAi: this.localAi,
-              run: async (current, plan, sessionId, signal) => {
-                const adapter = this.adapterFor(plan.agentId);
-                await adapter.ensureReady?.();
-                this.setActivity(task.id, {
-                  phase: plan.role === 'pm' ? 'managing' : 'working',
-                  agentId: plan.agentId,
-                });
-                this.store.appendEvent(task.id, sessionId, 'workflow_run', { role: plan.role });
-                try {
-                  const outcome = await this.runOne(current, sessionId, plan, adapter, signal);
-                  if (outcome.reason === 'quota' && signal.aborted)
-                    this.setStatus(task.id, 'waiting_quota');
-                  return outcome;
-                } finally {
-                  this.dropSessionPermissions(task.id, sessionId);
-                }
-              },
-              status: (id, status) => {
-                this.setStatus(
-                  id,
-                  status === 'running' &&
-                    this.permissionRequests(id).some((p) => p.forwardNote !== undefined)
-                    ? 'awaiting_permission'
-                    : status,
-                );
-              },
-              blocked: (agentId) => this.agentBlocked(agentId, Date.now()),
-              quota: (agentId) => this.quotas.get(this.config.agents[agentId]!.provider) ?? null,
-              permissions: (id) => this.permissionRequests(id),
-              forwardPermission: (id, requestId, sessionId, ts, message) =>
-                this.forwardPermission(id, requestId, sessionId, ts, message),
-              answer: (id, requestId, behavior, reason, actor = 'pm') =>
-                this.answerPmPermission(id, requestId, behavior, reason, actor),
-              notice: (id, message) => this.notice(id, message),
-              updated: (id) =>
-                this.emit({ type: 'task', taskId: id, status: this.requireTask(id).status }),
+        const pm = new PmWorkflow(
+          {
+            store: this.store,
+            config: this.config,
+            localAi: this.localAi,
+            run: async (current, plan, sessionId, signal) => {
+              const adapter = this.adapterFor(plan.agentId);
+              await adapter.ensureReady?.();
+              this.setActivity(task.id, {
+                phase: plan.role === 'pm' ? 'managing' : 'working',
+                agentId: plan.agentId,
+              });
+              this.store.appendEvent(task.id, sessionId, 'workflow_run', { role: plan.role });
+              try {
+                const outcome = await this.runOne(current, sessionId, plan, adapter, signal);
+                if (outcome.reason === 'quota' && signal.aborted)
+                  this.setStatus(task.id, 'waiting_quota');
+                return outcome;
+              } finally {
+                this.dropSessionPermissions(task.id, sessionId);
+              }
             },
-            ready,
-            controller.signal,
-          );
-          this.pms.set(task.id, pm);
-          this.setStatus(task.id, 'running');
-          await pm.run();
-          return;
-        }
-        await this.workflow.reviseSpecFile(ready);
-        let plan = this.workflow.plan(ready);
-        await this.workflow.syncNotes(ready);
-        const adapter = this.adapterFor(plan.agentId);
-        // Before any session is recorded, so a sandbox that can not run fails the task cleanly.
-        await adapter.ensureReady?.();
-        if (plan.role === 'reviewer' && !adapter.capabilities.readOnlyGit) {
-          // The files stay until the next review, so a resumed reviewer can still read them.
-          const evidenceDir = this.evidenceDir(task.id);
-          if (plan.review) {
-            const evidence = await reviewEvidence(ready.worktreePath!, plan.review, evidenceDir);
-            plan = { ...plan, prompt: `${plan.prompt}\n\n${evidence}` };
-          }
-          const notes = this.workflow.renderedNotes(ready);
-          if (notes !== null) {
-            const copy = copyNotes(evidenceDir, notes);
-            plan = { ...plan, prompt: `${plan.prompt}\n\n${copy}` };
-          }
-          if (existsSync(evidenceDir)) plan = { ...plan, readableDirs: [evidenceDir] };
-        }
-        const sessionId = plan.resume?.id ?? randomUUID();
-        if (!plan.resume) {
-          // CLIs that assign their own ids report them in `init`; see runOne.
-          const agentSessionId = adapter.capabilities.sessionIds === 'harness' ? sessionId : null;
-          this.store.startSession(sessionId, task.id, plan.role, plan.agentId, agentSessionId);
-        }
-        const blocked = this.store.lastEvent(task.id, 'commit_check')?.data as
-          { ok: boolean; role: string; since: string } | undefined;
-        const progressHead = await headCommit(ready.worktreePath!);
-        plan = {
-          ...plan,
-          progressHead,
-          commitBase:
-            blocked && !blocked.ok && blocked.role === plan.role ? blocked.since : progressHead,
-        };
-        this.workflow.started(task.id, sessionId, plan);
-        this.setActivity(task.id, this.workflow.phaseOf(ready, plan));
+            status: (id, status) => {
+              this.setStatus(
+                id,
+                status === 'running' &&
+                  this.permissionRequests(id).some((p) => p.forwardNote !== undefined)
+                  ? 'awaiting_permission'
+                  : status,
+              );
+            },
+            blocked: (agentId) => this.agentBlocked(agentId, Date.now()),
+            quota: (agentId) => this.quotas.get(this.config.agents[agentId]!.provider) ?? null,
+            permissions: (id) => this.permissionRequests(id),
+            forwardPermission: (id, requestId, sessionId, ts, message) =>
+              this.forwardPermission(id, requestId, sessionId, ts, message),
+            answer: (id, requestId, behavior, reason, actor = 'pm') =>
+              this.answerPmPermission(id, requestId, behavior, reason, actor),
+            notice: (id, message) => this.notice(id, message),
+            updated: (id) =>
+              this.emit({ type: 'task', taskId: id, status: this.requireTask(id).status }),
+          },
+          ready,
+          controller.signal,
+        );
+        this.pms.set(task.id, pm);
         this.setStatus(task.id, 'running');
-        const outcome = await this.runOne(ready, sessionId, plan, adapter, controller.signal);
-        this.store.endSession(sessionId, outcome.reason);
-        await this.workflow.finish(ready, plan, outcome, controller.signal);
+        await pm.run();
       } finally {
-        // Also when a step before the session failed after the harness committed (a revised
-        // spec): those commits are the task's work. After the workflow's own commits, and
-        // while `running` still holds the folder, so no other task's commits can come first.
+        // While `running` still holds the folder, so no other task's commits can come first.
         await this.endOnBase(ready);
       }
     } catch (err) {
@@ -2367,7 +1673,7 @@ export class Harness {
 
   private async ensureWorktree(task: Task): Promise<Task> {
     // Checked before every session: the user may have switched branches since the last one.
-    if (task.workflow === 'pm') await this.preparePmRepository(task);
+    await this.preparePmRepository(task);
     if (task.workspace === 'base') return this.startOnBase(task);
     if (task.worktreePath) return task;
     // Retain old discussion worktrees, including when the user switches back to a folder.
@@ -2410,8 +1716,7 @@ export class Harness {
    * a branch of its own that is the only way to tell its work from what came before.
    * When HEAD moved after its last session (another task or the user committed while it let
    * go of the folder), that stretch is closed and a new one starts here, so those commits
-   * never count as its work; a review or test waiting to run is rebuilt to leave them out
-   * too. Uncommitted changes already in the folder count as its work.
+   * never count as its work. Uncommitted changes already in the folder count as its work.
    * Throws when the base is not checked out there.
    */
   private async startOnBase(task: Task): Promise<Task> {
@@ -2426,13 +1731,11 @@ export class Harness {
     }
     // No end: a task from before end commits were kept; its history stays as it was.
     if (task.endCommit === null || task.endCommit === head) return task;
-    const resumed = this.store.updateTask(task.id, {
+    return this.store.updateTask(task.id, {
       priorSpans: [...task.priorSpans, { from: task.startCommit, to: task.endCommit }],
       startCommit: head,
       endCommit: head,
     });
-    await this.workflow.refreshPending(resumed);
-    return resumed;
   }
 
   /**
@@ -2475,14 +1778,12 @@ export class Harness {
     plan: SessionPlan,
     adapter: AgentAdapter,
     signal: AbortSignal,
-    chat = false,
   ): Promise<SessionOutcome> {
-    // A read-only session has nothing to commit or hand off, and a chat is the user's own
-    // turn: neither wraps up.
-    const wrapUp = !chat && plan.access === 'edit';
+    // A read-only session has nothing to commit or hand off, so it never wraps up.
+    const wrapUp = plan.access === 'edit';
     // A resumed conversation keeps its own window: the agent's last known one may belong
-    // to another model (e.g. a reviewer with a larger window).
-    const window = plan.resume?.contextWindow ?? this.workflow.contextWindow(plan.agentId);
+    // to another model.
+    const window = plan.resume?.contextWindow ?? this.contextWindow(plan.agentId);
     const provider = this.config.agents[plan.agentId]!.provider;
     // A resumed turn may report no usage (e.g. `/compact`), so start from what is known.
     let tokens = plan.resume?.contextTokens ?? 0;
@@ -2493,14 +1794,13 @@ export class Harness {
       .findLast(
         (event) => event.sessionId === sessionId && (event.data as UsageRecord).usage != null,
       )?.data as Pick<UsageRecord, 'usage'> | undefined;
-    const counter = new RunTokenCounter(
-      provider === 'gemini' ? 0 : usageTokens(previous?.usage ?? null),
-    );
+    const counter = new RunTokenCounter(usageTokens(previous?.usage ?? null));
     let safetyPause = false;
     let quotaPause = false;
     let replied = false; // the agent gave its reply; usage reported after it stops the next one
-    // The sessions the pause level keeps from starting also stop when it is reached mid-run.
-    if (!chat && !this.workflow.isPlanningSession(task)) {
+    // The sessions the pause level keeps from starting also stop when it is reached mid-run;
+    // a spec discussion is never kept from starting, so it is not stopped either.
+    if (this.store.lastEvent(task.id, 'criteria_approved')) {
       this.quotaStops.set(sessionId, {
         provider,
         stop: () => {
@@ -2539,15 +1839,6 @@ export class Harness {
       this.running.get(task.id)?.abort();
       this.dropPermissions(task.id);
     };
-    // The implementer's model and effort are its platform's; a fallback runs with its own.
-    const agents =
-      plan.role === 'implementer' && plan.agentId !== task.agents.implementer
-        ? {
-            ...task.agents,
-            implementerModel: task.agents.implementerFallbackModel ?? null,
-            implementerEffort: task.agents.implementerFallbackEffort ?? null,
-          }
-        : task.agents;
     const reviewScratchDir =
       provider === 'codex' && plan.access === 'readOnly' && plan.role !== 'secretary'
         ? path.join(this.config.dataDir, 'review-scratch', String(task.id), sessionId)
@@ -2555,21 +1846,18 @@ export class Harness {
     if (reviewScratchDir) await mkdir(reviewScratchDir, { recursive: true });
     const outcome = await runSession({
       adapter,
-      initialUsage: provider === 'gemini' ? null : (previous?.usage ?? null),
+      initialUsage: previous?.usage ?? null,
       onUsage: (usage) => {
         latestUsage = this.pricing.usage(usage, provider, (message) => {
           if (this.store.getTask(task.id)) this.notice(task.id, message, sessionId);
         });
       },
       spec: {
-        cwd: reviewScratchDir ?? (plan as PmSessionPlan).cwd ?? task.worktreePath!,
+        cwd: reviewScratchDir ?? plan.cwd ?? task.worktreePath!,
         ...(reviewScratchDir
-          ? {
-              reviewScratchDir,
-              reviewSourceDir: (plan as PmSessionPlan).cwd ?? task.worktreePath!,
-            }
+          ? { reviewScratchDir, reviewSourceDir: plan.cwd ?? task.worktreePath! }
           : {}),
-        ...(task.workflow === 'pm' ? { managedWorker: true } : {}),
+        managedWorker: true,
         sessionId: plan.resume
           ? plan.resume.agentSessionId
           : adapter.capabilities.sessionIds === 'harness'
@@ -2577,31 +1865,18 @@ export class Harness {
             : null,
         resume: plan.resume !== null,
         prompt: plan.prompt,
-        model:
-          task.workflow === 'pm'
-            ? ((plan as PmSessionPlan).pmModel ?? this.config.agents[plan.agentId]!.model)
-            : (roleModel(agents, plan.role) ?? this.config.agents[plan.agentId]!.model),
-        effort:
-          task.workflow === 'pm'
-            ? ((plan as PmSessionPlan).pmEffort ?? this.config.agents[plan.agentId]!.effort ?? null)
-            : sessionEffort(agents, plan.role, this.config.agents[plan.agentId]!),
-        ...((plan as PmSessionPlan).mcpServers
-          ? { mcpServers: (plan as PmSessionPlan).mcpServers! }
-          : {}),
+        model: plan.model ?? this.config.agents[plan.agentId]!.model,
+        effort: plan.effort ?? this.config.agents[plan.agentId]!.effort ?? null,
+        ...(plan.mcpServers ? { mcpServers: plan.mcpServers } : {}),
         access: plan.access,
-        ...((plan as PmSessionPlan).toolsOnly ? { toolsOnly: true } : {}),
-        // A read-only session may run the task's own check, but nothing that edits.
+        ...(plan.toolsOnly ? { toolsOnly: true } : {}),
+        // Read-only sessions (the PM and its secretary) only get the harness's own tools.
         allowedTools: [
-          ...((plan as PmSessionPlan).mcpServers ? ['mcp__harnessboard__*'] : []),
+          ...(plan.mcpServers ? ['mcp__harnessboard__*'] : []),
           ...(plan.access === 'readOnly'
-            ? plan.role === 'pm' || plan.role === 'secretary'
-              ? ['mcp__harnessboard__*']
-              : task.verifyCommand && plan.role !== 'reviewer'
-                ? [`Bash(${task.verifyCommand})`]
-                : []
+            ? ['mcp__harnessboard__*']
             : [...new Set([...task.permission.allowedTools, ...this.config.allowedTools])]),
         ],
-        skipPermissions: task.permission.skipPermissions,
         // Read-only sessions must not change anything, so they are never offered more tools.
         askPermission: plan.access === 'edit' && adapter.capabilities.permissionPrompts,
         readableDirs: plan.readableDirs ?? [],
@@ -2612,7 +1887,7 @@ export class Harness {
           : resolveThresholds(task.contextPolicy),
       wrapUp,
       // Every role: compacted only once its turn has ended, never in the middle of work.
-      compact: plan.role !== 'secretary' && !(plan as PmSessionPlan).noCompact,
+      compact: plan.role !== 'secretary' && !plan.noCompact,
       contextWindow: window,
       signal: plan.role === 'secretary' ? AbortSignal.any([signal, secretaryQuota.signal]) : signal,
       onEvent: (event) => {
@@ -2628,23 +1903,23 @@ export class Harness {
           this.store.updateSessionContext(sessionId, tokens, event.contextWindow);
         }
         if (event.kind === 'result' && !event.isError) replied = true;
-        (plan as PmSessionPlan).onEvent?.(event);
+        plan.onEvent?.(event);
         this.recordAgentEvent(task.id, sessionId, provider, event);
         monitor(event);
       },
       onPermissionRequest: async (event) => {
         // The watchdog's clocks stand still while the agent waits for an answer.
-        (plan as PmSessionPlan).onPermission?.(true);
+        plan.onPermission?.(true);
         try {
           return await this.askPermission(
             task.id,
             sessionId,
             provider,
             event,
-            (plan as PmSessionPlan).cwd ?? task.worktreePath!,
+            plan.cwd ?? task.worktreePath!,
           );
         } finally {
-          (plan as PmSessionPlan).onPermission?.(false);
+          plan.onPermission?.(false);
         }
       },
       onNotice: (message) => this.notice(task.id, message, sessionId),
@@ -2661,7 +1936,7 @@ export class Harness {
       agentId: plan.agentId,
       durationMs: Date.now() - started,
       usage: outcome.usage,
-      cumulative: provider !== 'gemini',
+      cumulative: true,
     };
     this.store.appendEvent(task.id, sessionId, 'usage', record);
     if (safetyPause) return { ...outcome, reason: 'safety_pause' };
@@ -2682,8 +1957,8 @@ export class Harness {
 
   /**
    * Allows a tool use the task's or the global rules already cover (they may have been
-   * added after the CLI started), or that an auto-approving task (the default) may use because
-   * it is not dangerous; otherwise records it and waits for the user.
+   * added after the CLI started), an exact approval recorded earlier, or a routine read,
+   * build or test inside the task's folders; otherwise records it for the PM to decide.
    */
   private askPermission(
     taskId: number,
@@ -2694,15 +1969,13 @@ export class Harness {
   ): Promise<PermissionReply> {
     const { requestId, toolName, summary, suggestedRules } = event;
     const task = this.requireTask(taskId);
-    const auto = task.permission.autoApprove === true;
     const risk =
-      auto || task.workflow === 'pm'
-        ? typeof event.input.approvalRisk === 'string'
-          ? event.input.approvalRisk
-          : riskOf(toolName, event.input, task.worktreePath!)
-        : null;
+      typeof event.input.approvalRisk === 'string'
+        ? event.input.approvalRisk
+        : riskOf(toolName, event.input, task.worktreePath!);
     const request: PermissionRequest = {
-      requestId: task.workflow === 'pm' ? sessionId + ':' + requestId : requestId,
+      // Workers run in parallel, and each CLI numbers its own requests.
+      requestId: sessionId + ':' + requestId,
       sessionId,
       toolName,
       summary,
@@ -2724,10 +1997,10 @@ export class Harness {
           (command !== null && matchingCodexRules(command, allowed.map(prefixRule)).length > 0);
     // PM workers ask about every command; routine reads, builds and tests need no decision.
     const routine =
-      task.workflow === 'pm' && risk === null && command !== null
+      risk === null && command !== null
         ? routineCommand(command, request.cwd ?? cwd, this.taskRoots(task))
         : null;
-    if (exactRule || covered || routine || (auto && risk === null && task.workflow !== 'pm')) {
+    if (exactRule || covered || routine) {
       this.recordDecision(taskId, request, {
         behavior: 'allow',
         rules: [],
@@ -2743,9 +2016,17 @@ export class Harness {
       if (!waiting) this.permissions.set(taskId, (waiting = new Map()));
       waiting.set(request.requestId, { request, provider, resolve });
       this.store.appendEvent(taskId, sessionId, 'permission_request', request);
-      if (task.workflow !== 'pm') this.setStatus(taskId, 'awaiting_permission');
       this.pms.get(taskId)?.notify('routine');
     });
+  }
+
+  /** Best known window for an agent profile: last reported, then configured, then fallback. */
+  private contextWindow(agentId: string): number {
+    return (
+      this.store.lastKnownContextWindow(agentId) ??
+      this.config.agents[agentId]?.contextWindow ??
+      this.config.fallbackContextWindow
+    );
   }
 
   /** The directories a task's agents work in: its worktree and its PM workers' worktrees. */
@@ -2763,12 +2044,7 @@ export class Harness {
     message: string,
   ): void {
     const pending = this.permissions.get(id)?.get(requestId);
-    if (
-      this.requireTask(id).workflow !== 'pm' ||
-      !pending ||
-      pending.request.sessionId !== sessionId ||
-      pending.request.ts !== ts
-    )
+    if (!pending || pending.request.sessionId !== sessionId || pending.request.ts !== ts)
       throw new Error('Permission request is expired or not pending');
     if (pending.request.forwardNote !== undefined)
       throw new Error('Permission request is already awaiting the user');
@@ -2890,12 +2166,7 @@ export class Harness {
     const userWaiting = [...(waiting?.values() ?? [])].some(
       (p) => p.request.forwardNote !== undefined,
     );
-    const pm = this.requireTask(taskId).workflow === 'pm';
-    if (
-      (pm ? !userWaiting : waiting?.size === 0) &&
-      this.running.has(taskId) &&
-      !pmQuestion(this.store, taskId)
-    ) {
+    if (!userWaiting && this.running.has(taskId) && !pmQuestion(this.store, taskId)) {
       this.setStatus(taskId, this.held.has(taskId) ? 'queued' : 'running');
     }
   }
@@ -2942,7 +2213,6 @@ export class Harness {
     }
     const task = this.requireTask(taskId);
     if (
-      task.workflow === 'pm' &&
       task.status === 'awaiting_permission' &&
       !this.permissionRequests(taskId).some((request) => request.forwardNote !== undefined)
     )
@@ -3001,24 +2271,6 @@ export class Harness {
     if (event.kind === 'quota') this.pauseOverQuota(provider, Date.now());
   }
 
-  private checkProfiles(agents: TaskAgents): void {
-    if (agents.implementerFallback === agents.implementer) {
-      throw new Error('the implementer fallback must be another agent than the implementer');
-    }
-    for (const id of [
-      agents.implementer,
-      agents.implementerFallback ?? null,
-      agents.reviewer,
-      agents.spec ?? null,
-      agents.tester ?? null,
-      agents.designer ?? null,
-    ]) {
-      if (id !== null && !this.config.agents[id]) {
-        throw new Error(`agent profile "${id}" is not configured`);
-      }
-    }
-  }
-
   private requireTask(id: number): Task {
     const task = this.store.getTask(id);
     if (!task) throw new Error(`task ${id} not found`);
@@ -3070,14 +2322,6 @@ function effortOrNull(effort: string | null | undefined): string | null {
     throw new Error(`"${trimmed}" is not a reasoning effort; use e.g. low, medium or high`);
   }
   return trimmed;
-}
-
-/**
- * The effort a session of `role` runs with: the task's choice for the role, else the
- * profile's default effort, else `null` for the CLI's default.
- */
-function sessionEffort(agents: TaskAgents, role: AgentRole, profile: AgentProfile): string | null {
-  return roleEffort(agents, role) ?? profile.effort ?? null;
 }
 
 function withTool(tools: string[], rule: string): string[] {

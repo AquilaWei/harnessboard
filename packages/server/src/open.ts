@@ -18,12 +18,8 @@ export function openTarget(
   const id = task.id;
   if (task.status === 'running') throw new Error(t('openWhileRunning', { id }));
   if (task.workspace === 'base') throw new Error(t('openBaseTask', { id, base: task.baseRef }));
-  // Reviewer sessions are read-only; taking over means continuing the implementer's work,
-  // which may be in the spec session. Older servers do not say which, so fall back to role.
-  const session =
-    task.implementerSessionId === undefined
-      ? task.sessions.findLast((s) => s.role === 'implementer' && s.agentSessionId)
-      : task.sessions.find((s) => s.id === task.implementerSessionId);
+  // Taking over means continuing the PM's conversation.
+  const session = task.sessions.find((s) => s.id === task.implementerSessionId);
   if (!session?.agentSessionId || !task.worktreePath) throw new Error(t('noSession', { id }));
   return { session, agentSessionId: session.agentSessionId, dir: task.worktreePath };
 }

@@ -1,32 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createInterface } from 'node:readline/promises';
 import spawn from 'cross-spawn';
-import { Argument, Command, Option } from 'commander';
+import { Command, Option } from 'commander';
 import { createAdapter, loadConfig, userConfigFile } from '@harnessboard/core';
 import type { HarnessConfig } from '@harnessboard/core';
 import {
   APP_NAME,
   DEFAULT_COMMANDS,
-  definedOnly,
   formatCost,
   formatDuration,
   presetRules,
 } from '@harnessboard/shared';
-import type {
-  PricingProvider,
-  PermissionRequest,
-  PlanQuestion,
-  TaskUsage,
-  TaskView,
-} from '@harnessboard/shared';
+import type { PricingProvider, PermissionRequest, TaskUsage, TaskView } from '@harnessboard/shared';
 import { ApiClient, ServerUnavailableError } from './client.js';
 import {
   createEventFormatter,
-  formatFeature,
   formatModel,
   formatWorkLine,
-  formatSpecChange,
-  formatTaskAgents,
   formatTaskRow,
   formatTokens,
 } from './format.js';
@@ -36,16 +26,14 @@ import { openTarget } from './open.js';
 
 import { printUnconfigured, runServer } from './run.js';
 import {
-  agentsUpdate,
   parseInteger,
   parsePresets,
   profileInput,
   taskInput,
-  withAgentOptions,
   withProfileOptions,
   withTaskOptions,
 } from './task-options.js';
-import type { AddOptions, AgentsOptions, LoopInput, ModelsOptions } from './task-options.js';
+import type { AddOptions, AgentsOptions } from './task-options.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const FOLLOW_INTERVAL_MS = 500;
@@ -69,8 +57,8 @@ program
   .description('start the scheduler and the local API')
   .action(() => runServer(config()));
 
-async function createTask(prompt: string, o: AddOptions, loop: LoopInput = {}): Promise<void> {
-  const task = await client().createTask(taskInput(prompt, o, loop));
+async function createTask(prompt: string, o: AddOptions): Promise<void> {
+  const task = await client().createTask(taskInput(prompt, o));
   console.log(t('taskCreated', { id: task.id, status: task.status }));
 }
 
@@ -79,53 +67,22 @@ withTaskOptions(
     .command('add')
     .description('create a draft and automatically discuss its spec before approval')
     .argument('<prompt...>', 'what the agent should do'),
-).action((words: string[], o: AddOptions) => createTask(words.join(' '), o, { confirmPlan: true }));
-
-withTaskOptions(
-  program
-    .command('loop')
-    .description('plan a goal as a feature list, then build and verify one feature per session')
-    .argument('<goal...>', 'what the finished project should do')
-    .option(
-      '--verify <command>',
-      'command the harness runs to check each feature (optional: can be set at approval)',
-    ),
-).action((words: string[], o: AddOptions & { verify?: string }) =>
-  createTask(
-    words.join(' '),
-    o,
-    definedOnly({ mode: 'loop' as const, verifyCommand: o.verify, confirmPlan: true }),
-  ),
-);
+).action((words: string[], o: AddOptions) => createTask(words.join(' '), o));
 
 program
   .command('plan')
-  .description("show a task's proposed plan or acceptance criteria, with the agent's questions")
+  .description("show a task's proposed or approved acceptance criteria")
   .argument('<id>', 'task id', parseInteger)
   .action(async (id: number) => {
     const task = await client().getTask(id);
-    if (task.mode === 'single') {
-      if (task.specChange) console.log(formatSpecChange(id, task.specChange));
-      else if (task.criteria) console.log(`${task.criteria.reply}\n\n${t('criteriaNext', { id })}`);
-      else if (task.acceptance) console.log(task.acceptance);
-      else console.log(t('noCriteria', { id }));
-      return;
-    }
-    const plan = await client().plan(id);
-    if (plan.reply) console.log(`${plan.reply}\n`);
-    if (plan.error) console.log(`✗ ${plan.error}`);
-    for (const feature of plan.features ?? []) {
-      console.log(formatFeature(feature));
-      for (const step of feature.steps ?? []) console.log(`        - ${step}`);
-    }
-    for (const q of plan.questions) printQuestion(q);
-    if (plan.suggestedVerify) console.log(t('suggestedVerify', { command: plan.suggestedVerify }));
-    if (!plan.approved) console.log(t('planNext', { id }));
+    if (task.criteria) console.log(`${task.criteria.reply}\n\n${t('criteriaNext', { id })}`);
+    else if (task.acceptance) console.log(task.acceptance);
+    else console.log(t('noCriteria', { id }));
   });
 
 program
   .command('feedback')
-  .description('reply to a proposed plan, acceptance criteria or spec change; the agent revises it')
+  .description('reply to the proposed acceptance criteria; the PM revises them')
   .argument('<id>', 'task id', parseInteger)
   .argument('<message...>', 'your feedback')
   .action(async (id: number, words: string[]) => {
@@ -135,56 +92,38 @@ program
 
 program
   .command('approve')
-  .description('approve a proposed plan, acceptance criteria or spec change and start building')
+  .description('approve the proposed acceptance criteria and start building')
   .argument('<id>', 'task id', parseInteger)
-  .option('--verify <command>', 'loop tasks: verify command (required unless the task has one)')
-  .option('--criteria <text>', 'single tasks: approve these criteria instead of the proposed ones')
-  .action(async (id: number, o: { verify?: string; criteria?: string }) => {
-    const api = client();
-    const { mode } = await api.getTask(id);
-    const task =
-      mode === 'single'
-        ? await api.approveCriteria(id, o.criteria)
-        : await api.approvePlan(id, o.verify);
+  .option('--criteria <text>', 'approve these criteria instead of the proposed ones')
+  .action(async (id: number, o: { criteria?: string }) => {
+    const task = await client().approveCriteria(id, o.criteria);
     console.log(t('taskStatus', { id, status: task.status }));
   });
 
 program
   .command('pm')
-  .description('show, configure or convert an idle task to PM workflow')
+  .description("show or change a stopped task's PM configuration")
   .argument('<id>', 'task id', parseInteger)
-  .option('--convert', 'convert an idle legacy task')
   .option('--config <json>', 'PM configuration: agentId, model, effort, workers')
-  .action(async (id: number, options: { convert?: boolean; config?: string }) => {
+  .action(async (id: number, options: { config?: string }) => {
     const api = client();
     if (!options.config) {
       console.log(JSON.stringify((await api.getTask(id)).pm ?? null, null, 2));
       return;
     }
     const pm = JSON.parse(options.config);
-    const task = options.convert ? await api.convertToPm(id, pm) : await api.setPm(id, pm);
+    const task = await api.setPm(id, pm);
     console.log(t('taskStatus', { id, status: task.status }));
   });
 
 program
   .command('spec')
-  .description(
-    "ask the spec author to change a single task's spec after work started; you approve the change",
-  )
+  .description("ask the PM to revise a task's approved spec; you approve the revision")
   .argument('<id>', 'task id', parseInteger)
   .argument('<message...>', 'what should change in the spec, and why')
   .action(async (id: number, words: string[]) => {
     const task = await client().requestSpecRevision(id, words.join(' '));
     console.log(t('specRevisionRequested', { id, status: task.status }));
-  });
-
-program
-  .command('reject')
-  .description('reject a proposed spec change; the spec and criteria stay as they are')
-  .argument('<id>', 'task id', parseInteger)
-  .action(async (id: number) => {
-    const task = await client().rejectSpecChange(id);
-    console.log(t('taskStatus', { id, status: task.status }));
   });
 
 withProfileOptions(
@@ -244,8 +183,6 @@ program
       for (const line of task.acceptance.split('\n')) console.log(`    ${line}`);
     }
     if (task.criteria) console.log(`  ${t('criteriaNext', { id })}`);
-    if (task.specChange) console.log(`  ${t('specChangeNext', { id })}`);
-    if (task.specRevisionPending) console.log(`  ${t('specRevisionWaiting')}`);
     if (task.context) {
       const c = task.context;
       const line = t('contextLine', {
@@ -257,14 +194,6 @@ program
       });
       console.log(`  ${line}`);
     }
-    if (task.loop) {
-      const v = task.loop.lastVerify;
-      const verify = v ? t(v.ok ? 'verifyPassed' : 'verifyFailed', { command: v.command }) : '';
-      console.log(
-        `  ${t('loopLine', { verified: task.loop.verified, total: task.loop.total })} ${verify}`,
-      );
-    }
-    for (const feature of task.features ?? []) console.log(formatFeature(feature));
     for (const r of task.permissionRequests) {
       const rules = r.suggestedRules.length > 0 ? `  [${r.suggestedRules.join(', ')}]` : '';
       console.log(
@@ -278,12 +207,6 @@ program
       console.log(
         `  session ${s.id}  ${who} ${s.endReason ?? 'active'}  ${formatTokens(s.contextTokens)}`,
       );
-    }
-    const review = task.lastReview;
-    if (review) {
-      const verdict = review.verdict ?? t('noVerdict');
-      console.log(`  ${t('reviewLine', { agent: review.agentId, round: review.round, verdict })}`);
-      if (review.findings) console.log(indent(review.findings));
     }
   });
 
@@ -331,33 +254,18 @@ program
 
 program
   .command('chat')
-  .description(
-    "write to a task's agent and print its reply (it may edit files); while the task is busy, the message waits until its current step ends",
-  )
+  .description("write to a task's PM and print its reply")
   .argument('<id>', 'task id', parseInteger)
-  .argument('[message...]', 'your message; slash commands such as /compact are sent as-is')
-  .option('--cancel', 'drop the messages still waiting to be sent')
-  .action(async (id: number, words: string[], o: { cancel?: boolean }) => {
+  .argument('<message...>', 'your message')
+  .action(async (id: number, words: string[]) => {
     const api = client();
-    if (o.cancel) {
-      await api.cancelChat(id);
-      console.log(t('chatCancelled', { id }));
-      return;
-    }
-    if (words.length === 0) throw new Error(t('chatNoMessage'));
     let seen = (await api.chat(id)).length + 1; // the message itself is echoed back first
     await api.sendChat(id, words.join(' '));
-    if ((await api.chat(id)).at(-1)?.kind === 'pending') {
-      console.log(t('chatQueued', { id }));
-      return;
-    }
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, FOLLOW_INTERVAL_MS));
       const entries = await api.chat(id);
       for (const entry of entries.slice(seen)) {
         if (entry.kind === 'agent') console.log(entry.text);
-        if (entry.kind === 'tool') console.log(`  ⚙ ${entry.name} ${entry.summary}`);
-        if (entry.kind === 'compact') console.log(t('chatCompacted', entry));
         if (entry.kind === 'end') {
           if (entry.reason !== 'completed') console.log(t('chatEnded', { reason: entry.reason }));
           return;
@@ -375,21 +283,6 @@ program
     await client().stopTask(id);
     console.log(t('stopRequested', { id }));
   });
-
-withAgentOptions(
-  program
-    .command('models')
-    .description(
-      "show or change a task's agents, models and efforts (only models and efforts while it runs)",
-    )
-    .argument('<id>', 'task id', parseInteger),
-).action(async (id: number, o: ModelsOptions) => {
-  const api = client();
-  const update = agentsUpdate(o);
-  const task =
-    Object.keys(update).length > 0 ? await api.setAgents(id, update) : await api.getTask(id);
-  for (const line of formatTaskAgents(task.agents)) console.log(line);
-});
 
 program
   .command('commits')
@@ -486,16 +379,19 @@ program
   });
 
 program
-  .command('auto')
-  .description(
-    'show or set whether a task allows unlisted tools without asking (dangerous ones still ask)',
-  )
-  .argument('<id>', 'task id', parseInteger)
-  .addArgument(new Argument('[state]', 'on or off').choices(['on', 'off']))
-  .action(async (id: number, state?: 'on' | 'off') => {
+  .command('legacy')
+  .description('list tasks of the retired kanban and Loop workflows, or delete them all')
+  .option('--delete', 'back up the database, then delete them with their worktrees')
+  .action(async (o: { delete?: boolean }) => {
     const api = client();
-    const task = state ? await api.setAutoApprove(id, state === 'on') : await api.getTask(id);
-    console.log(t(task.permission.autoApprove ? 'autoOn' : 'autoOff', { id }));
+    const tasks = await api.legacyTasks();
+    if (tasks.length === 0) return console.log(t('noLegacyTasks'));
+    if (!o.delete) {
+      for (const task of tasks) console.log(`${String(task.id).padStart(4)}  ${task.title}`);
+      return console.log(t('legacyNext'));
+    }
+    const { backup } = await api.deleteLegacyTasks();
+    console.log(t('legacyDeleted', { count: tasks.length, backup: backup ?? '-' }));
   });
 
 program
@@ -642,13 +538,6 @@ program
     await new Promise<void>((resolve) => child.once('close', () => resolve()));
   });
 
-function indent(text: string): string {
-  return text
-    .split('\n')
-    .map((line) => `    ${line}`)
-    .join('\n');
-}
-
 /** The request to answer: the given one, or the only one waiting. Throws otherwise. */
 function pickRequest(task: TaskView, requestId?: string): PermissionRequest {
   const waiting = task.permissionRequests;
@@ -660,7 +549,6 @@ function pickRequest(task: TaskView, requestId?: string): PermissionRequest {
   return found;
 }
 
-/** Comma-separated preset ids; `none` for no preset. Unknown ids are rejected here. */
 program.parseAsync().catch((err: unknown) => {
   const message =
     err instanceof ServerUnavailableError
@@ -680,10 +568,4 @@ async function confirmOnTerminal(): Promise<boolean> {
   } finally {
     rl.close();
   }
-}
-
-/** A question with its options lettered, so `hb feedback` can refer to them. */
-function printQuestion(q: PlanQuestion): void {
-  console.log(`  ? ${q.question}`);
-  q.options.forEach((option, i) => console.log(`      ${String.fromCharCode(97 + i)}) ${option}`));
 }

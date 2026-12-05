@@ -8,6 +8,8 @@ import type {
   CommitSpan,
   ContextPolicy,
   Device,
+  LegacyTask,
+  PmConfig,
   PermissionPolicy,
   PushSubscriptionInfo,
   Session,
@@ -15,14 +17,12 @@ import type {
   StoredEvent,
   Task,
   TaskAgents,
-  TaskMode,
   TaskStatus,
   TaskWorkspace,
 } from '@harnessboard/shared';
 
 export interface NewTask {
-  workflow?: Task['workflow'];
-  pm?: Task['pm'];
+  pm: Task['pm'];
   title: string;
   englishTitle?: string;
   branchSlug?: string;
@@ -30,7 +30,6 @@ export interface NewTask {
   repoPath: string;
   baseRef: string;
   workspace: TaskWorkspace;
-  mode: TaskMode;
   verifyCommand: string | null;
   acceptance: string | null;
   confirmPlan: boolean;
@@ -171,10 +170,10 @@ export class Store {
   createTask(input: NewTask, now = Date.now()): Task {
     const result = this.db
       .prepare(
-        `INSERT INTO tasks (id, title, prompt, repo_path, base_ref, workspace, mode,
+        `INSERT INTO tasks (id, title, prompt, repo_path, base_ref, workspace, mode, workflow,
                             verify_command, acceptance, confirm_plan, status, context_policy,
                             permission, agents, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'backlog', ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, 'single', 'pm', ?, ?, ?, 'backlog', ?, ?, ?, ?, ?)`,
       )
       .run(
         this.nextTaskId(),
@@ -183,7 +182,6 @@ export class Store {
         input.repoPath,
         input.baseRef,
         input.workspace,
-        input.mode,
         input.verifyCommand,
         input.acceptance,
         input.confirmPlan ? 1 : 0,
@@ -196,8 +194,7 @@ export class Store {
     return this.updateTask(
       Number(result.lastInsertRowid),
       {
-        workflow: input.workflow ?? 'legacy',
-        pm: input.pm ?? null,
+        pm: input.pm,
         ...(input.englishTitle
           ? { englishTitle: input.englishTitle, branchSlug: input.branchSlug! }
           : {}),
@@ -206,13 +203,45 @@ export class Store {
     );
   }
 
+  /** A PM task; tasks of the retired workflows are left out (see {@link legacyTasks}). */
   getTask(id: number): Task | undefined {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    const row = this.db.prepare(`SELECT * FROM tasks WHERE id = ? AND workflow = 'pm'`).get(id);
     return row ? toTask(row) : undefined;
   }
 
+  /** Every PM task, oldest first; tasks of the retired workflows are left out. */
   listTasks(): Task[] {
-    return this.db.prepare('SELECT * FROM tasks ORDER BY id').all().map(toTask);
+    return this.db
+      .prepare(`SELECT * FROM tasks WHERE workflow = 'pm' ORDER BY id`)
+      .all()
+      .map(toTask);
+  }
+
+  /**
+   * Tasks of the retired kanban and Loop workflows, with where their files are, oldest
+   * first. They no longer run; the user confirms deleting them.
+   */
+  legacyTasks(): (LegacyTask & { worktreePath: string | null; workspace: TaskWorkspace })[] {
+    return this.db
+      .prepare(`SELECT * FROM tasks WHERE workflow <> 'pm' ORDER BY id`)
+      .all()
+      .map((row) => ({
+        id: Number(row.id),
+        title: String(row.title),
+        status: row.status as TaskStatus,
+        repoPath: String(row.repo_path),
+        worktreePath: (row.worktree_path as string | null) ?? null,
+        workspace: row.workspace as TaskWorkspace,
+      }));
+  }
+
+  /**
+   * Writes a consistent copy of the whole database to `file`, which must not exist yet.
+   * Throws when it exists or cannot be written.
+   */
+  backup(file: string): void {
+    mkdirSync(path.dirname(file), { recursive: true });
+    this.db.prepare('VACUUM INTO ?').run(file);
   }
 
   updateTask(
@@ -225,8 +254,6 @@ export class Store {
         | 'repoPath'
         | 'baseRef'
         | 'workspace'
-        | 'mode'
-        | 'workflow'
         | 'pm'
         | 'status'
         | 'branch'
@@ -253,8 +280,6 @@ export class Store {
       repoPath: 'repo_path',
       baseRef: 'base_ref',
       workspace: 'workspace',
-      mode: 'mode',
-      workflow: 'workflow',
       pm: 'pm',
       status: 'status',
       branch: 'branch',
@@ -379,45 +404,6 @@ export class Store {
       .prepare('SELECT * FROM events WHERE task_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
       .get(taskId, kind);
     return row ? toEvent(row) : undefined;
-  }
-
-  /** Whether a loop task's approved plan was reopened for discussion and not approved again. */
-  planReopened(taskId: number): boolean {
-    const reopened = this.lastEvent(taskId, 'plan_reopened');
-    return !!reopened && reopened.id > (this.lastEvent(taskId, 'plan_approved')?.id ?? 0);
-  }
-
-  /** True when any session of the task recorded an event after event `afterId`. */
-  hasSessionEventsAfter(taskId: number, afterId: number): boolean {
-    const row = this.db
-      .prepare(
-        'SELECT 1 FROM events WHERE task_id = ? AND id > ? AND session_id IS NOT NULL LIMIT 1',
-      )
-      .get(taskId, afterId);
-    return row !== undefined;
-  }
-
-  /** Whether one session logged anything after event `afterId`, e.g. it received a request. */
-  sessionHasEventsAfter(sessionId: string, afterId: number): boolean {
-    const row = this.db
-      .prepare('SELECT 1 FROM events WHERE session_id = ? AND id > ? LIMIT 1')
-      .get(sessionId, afterId);
-    return row !== undefined;
-  }
-
-  /**
-   * Whether the agent itself reported anything in one session after event `afterId`, so it
-   * was running when that event was given to it. What the harness logs for a session (usage,
-   * notices, stderr, deliveries) is left out: it is logged even when the CLI never started.
-   */
-  sessionHasAgentEventsAfter(sessionId: string, afterId: number): boolean {
-    const row = this.db
-      .prepare(
-        `SELECT 1 FROM events WHERE session_id = ? AND id > ?
-           AND kind IN ('init', 'text', 'tool_use', 'context', 'compact', 'result') LIMIT 1`,
-      )
-      .get(sessionId, afterId);
-    return row !== undefined;
   }
 
   /** Most recent event of one kind within a session, e.g. its final result. */
@@ -616,8 +602,7 @@ type Row = Record<string, unknown>;
 
 function toTask(row: Row): Task {
   return {
-    workflow: row.workflow as 'legacy' | 'pm',
-    pm: row.pm == null ? null : JSON.parse(String(row.pm)),
+    pm: JSON.parse(String(row.pm)) as PmConfig,
     id: Number(row.id),
     title: String(row.title),
     ...(row.english_title == null ? {} : { englishTitle: String(row.english_title) }),
@@ -632,18 +617,25 @@ function toTask(row: Row): Task {
     endCommit: (row.end_commit as string | null) ?? null,
     priorSpans: JSON.parse(String(row.prior_spans)) as CommitSpan[],
     status: row.status as TaskStatus,
-    mode: row.mode as TaskMode,
     verifyCommand: (row.verify_command as string | null) ?? null,
     acceptance: (row.acceptance as string | null) ?? null,
     confirmPlan: Number(row.confirm_plan) === 1,
     deferred: Number(row.deferred) === 1,
     queueOrder: row.queue_order == null ? null : Number(row.queue_order),
     contextPolicy: JSON.parse(String(row.context_policy)) as ContextPolicy,
-    permission: JSON.parse(String(row.permission)) as PermissionPolicy,
-    agents: JSON.parse(String(row.agents)) as TaskAgents,
+    permission: permissionOf(JSON.parse(String(row.permission)) as PermissionPolicy),
+    agents: { implementer: (JSON.parse(String(row.agents)) as TaskAgents).implementer },
     resumeAt: row.resume_at == null ? null : Number(row.resume_at),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
+  };
+}
+
+/** The fields still in use; rows from older versions also hold retired switches. */
+function permissionOf(stored: PermissionPolicy): PermissionPolicy {
+  return {
+    allowedTools: stored.allowedTools,
+    ...(stored.approvalRules ? { approvalRules: stored.approvalRules } : {}),
   };
 }
 

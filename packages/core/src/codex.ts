@@ -27,7 +27,6 @@ export class CodexAdapter implements AgentAdapter {
     midTurnInput: false,
     sessionIds: 'agent',
     permissionPrompts: true,
-    readOnlyGit: true,
     effort: true,
   };
 
@@ -48,15 +47,14 @@ export class CodexAdapter implements AgentAdapter {
     if (spec.resume && !spec.sessionId)
       throw new Error('resuming a Codex session needs its thread id');
     const readOnly = spec.access === 'readOnly';
-    const skip = !readOnly && spec.skipPermissions;
     const args = [
       'app-server',
       '--listen',
       'stdio://',
       '-c',
-      `approval_policy="${readOnly || skip ? 'never' : 'on-request'}"`,
+      `approval_policy="${readOnly ? 'never' : 'on-request'}"`,
       '-c',
-      `sandbox_mode="${readOnly && !spec.reviewScratchDir ? 'read-only' : skip ? 'danger-full-access' : 'workspace-write'}"`,
+      `sandbox_mode="${readOnly && !spec.reviewScratchDir ? 'read-only' : 'workspace-write'}"`,
       '-c',
       'approvals_reviewer="user"',
     ];

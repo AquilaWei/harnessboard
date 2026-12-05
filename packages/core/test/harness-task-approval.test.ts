@@ -22,7 +22,6 @@ beforeEach(async () => {
   const task = await harness.createTask({
     prompt: 'Verify project',
     repo: makeRepo(),
-    queue: false,
   });
   taskId = task.id;
 });

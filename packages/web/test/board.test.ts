@@ -128,18 +128,13 @@ describe('dropAction', () => {
   });
 });
 
-describe('a plan waiting for approval', () => {
+describe('criteria waiting for approval', () => {
   it('is in Needs you', () => {
     expect(stageOf('awaiting_approval')).toBe('attention');
   });
 
-  it('offers Review plan', () => {
-    expect(primaryAction(task('awaiting_approval'))).toBe('approvePlan');
-  });
-
-  it('offers Review criteria for a single task', () => {
-    const single = { ...task('awaiting_approval'), mode: 'single' } as TaskView;
-    expect(primaryAction(single)).toBe('approveCriteria');
+  it('offers Review criteria', () => {
+    expect(primaryAction(task('awaiting_approval'))).toBe('approveCriteria');
   });
 
   it('cannot be dragged back into progress', () => {
@@ -234,7 +229,6 @@ it('offers answering the PM when work continues behind an unanswered question', 
   expect(
     primaryAction({
       ...task('running'),
-      workflow: 'pm',
       pmQuestion: { kind: 'question', message: 'Install tool?' },
     }),
   ).toBe('answerPm');

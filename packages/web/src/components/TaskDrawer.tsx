@@ -12,7 +12,6 @@ import type {
 import { api } from '../api';
 import type { TaskAction } from '../board';
 import { useLiveEvents, useThrottled } from '../live';
-import { canChangeSpec, openReview, sendBackKey } from '../describe';
 import { Description } from './Description';
 import { Markdown } from './Markdown';
 import { ChatPanel } from './ChatPanel';
@@ -22,11 +21,7 @@ import { DeleteTask } from './DeleteTask';
 import { Details } from './Details';
 import { UsageLine } from './UsageSummary';
 import { DiffView } from './DiffView';
-import { FeatureList } from './FeatureList';
-import { NotesView } from './NotesView';
-import { FeatureProgress } from './Meter';
 import { PermissionPrompt } from './PermissionPrompt';
-import { PlanReview } from './PlanReview';
 import { AgentTeam } from './AgentTeam';
 import { CacheCleanupButton } from './CacheCleanupButton';
 import { Timeline } from './Timeline';
@@ -34,8 +29,7 @@ import { TaskActionsMenu } from './TaskActionsMenu';
 import type { MenuItem } from './TaskActionsMenu';
 import '../task-content.css';
 
-export type DrawerTab =
-  'team' | 'timeline' | 'notes' | 'chat' | 'criteria' | 'changes' | 'log' | 'features' | 'details';
+export type DrawerTab = 'team' | 'timeline' | 'chat' | 'criteria' | 'changes' | 'log' | 'details';
 
 /** A button in the status box: `primary` is the status's main action, `danger` a stop. */
 interface PanelAction extends MenuItem {
@@ -76,12 +70,7 @@ export function TaskDrawer({
       Promise.all([api.task(taskId), api.timeline(taskId)]).then(
         ([detail, steps]) => {
           setTask(detail);
-          if (
-            detail?.workflow === 'pm' &&
-            (initialTab === 'timeline' || initialTab === 'notes') &&
-            openedTask.current !== taskId
-          )
-            setTab('chat');
+          if (detail && initialTab === 'timeline' && openedTask.current !== taskId) setTab('chat');
           openedTask.current = taskId;
           setTimeline(steps);
         },
@@ -157,36 +146,25 @@ export function TaskDrawer({
   };
 
   const s = task?.status;
-  const hasCriteria = task?.mode === 'single' && (task.confirmPlan || task.acceptance);
+  const hasCriteria = !!task && (task.confirmPlan || !!task.acceptance);
   // The event log is kept for debugging but not offered as a tab.
   const tabs: DrawerTab[] = [
     'timeline',
-    ...(task?.workflow === 'pm' ? (['team'] as const) : []),
-    ...(task?.mode === 'loop' ? (['features'] as const) : []),
+    'team',
     ...(hasCriteria ? (['criteria'] as const) : []),
     'changes',
     // A chat continues the task's conversation, so there must be one.
     ...(task?.latestSessionId ? (['chat'] as const) : []),
-    ...(task?.latestSessionId && task.workflow !== 'pm' ? (['notes'] as const) : []),
     'details',
   ];
   // Where a proposal waiting for approval is read and approved.
-  const proposalTab: DrawerTab =
-    task?.pmQuestion?.kind === 'question'
-      ? 'chat'
-      : task?.mode === 'loop'
-        ? 'features'
-        : 'criteria';
-  // Why a task in Review stopped, so it is read before deciding.
-  const review = task ? openReview(task) : null;
+  const proposalTab: DrawerTab = task?.pmQuestion?.kind === 'question' ? 'chat' : 'criteria';
 
   // Each status keeps one or two main actions visible; the rest wait in the More menu.
   const mergeOp = task?.operations?.merge.visible ? task.operations.merge : null;
   const completeOp = task?.operations?.complete.visible ? task.operations.complete : null;
   const proposalOpen =
-    s === 'awaiting_approval' &&
-    (task?.workflow !== 'pm' || task.pmQuestion?.kind === 'spec') &&
-    tab !== proposalTab;
+    s === 'awaiting_approval' && task?.pmQuestion?.kind === 'spec' && tab !== proposalTab;
   /** The status's own main action; `null` for a status that has none. */
   const statusLead = (detail: TaskDetail): PanelAction | null => {
     switch (detail.status) {
@@ -213,7 +191,7 @@ export function TaskDrawer({
         return proposalOpen
           ? {
               key: 'proposal',
-              label: t(detail.mode === 'loop' ? 'actions.approvePlan' : 'actions.approveCriteria'),
+              label: t('actions.approveCriteria'),
               primary: true,
               onSelect: () => setTab(proposalTab),
             }
@@ -283,7 +261,7 @@ export function TaskDrawer({
     if (s === 'review') {
       more.push({
         key: 'sendBack',
-        label: t(`actions.${sendBackKey(task)}`),
+        label: t('actions.sendBack'),
         onSelect: () => act('queue'),
       });
     }
@@ -303,13 +281,6 @@ export function TaskDrawer({
         key: 'draft',
         label: t(s === 'done' ? 'actions.reopenDraft' : 'actions.toDraft'),
         onSelect: () => act('draft'),
-      });
-    }
-    if (canChangeSpec(task) && tab !== 'criteria') {
-      more.push({
-        key: 'spec',
-        label: t('actions.changeSpec'),
-        onSelect: () => setTab('criteria'),
       });
     }
   }
@@ -353,7 +324,7 @@ export function TaskDrawer({
               {task.pmQuestion && (s === 'running' || s === 'awaiting_approval') && (
                 <Markdown className="reply" text={task.pmQuestion.message} />
               )}
-              {s === 'review' && task.workflow === 'pm' && task.pmAcceptance && (
+              {s === 'review' && task.pmAcceptance && (
                 <details className="status-review" open>
                   <summary>{t('pm.accepted')}</summary>
                   <p>
@@ -371,17 +342,7 @@ export function TaskDrawer({
                   />
                 </details>
               )}
-              {review && (
-                <details className="status-review" open>
-                  <summary>{t('timeline.reviewFindings', { agent: review.agentId })}</summary>
-                  <Markdown className="reply" text={review.findings} />
-                </details>
-              )}
               <Description task={task} />
-              {/* A proposed plan is shown on the Plan tab; progress starts after approval. */}
-              {task.mode === 'loop' && task.sessionCount > 0 && !task.plan && (
-                <FeatureProgress loop={task.loop} />
-              )}
               {(s === 'review' || s === 'done') && <UsageLine usage={task.usage} />}
               <div className="actions">
                 {main.map((action) => (
@@ -435,28 +396,12 @@ export function TaskDrawer({
         <div className="drawer-body">
           {tab === 'team' && task && <AgentTeam task={task} events={events} />}
           {tab === 'timeline' && <Timeline entries={timeline} />}
-          {tab === 'notes' && task && task.workflow !== 'pm' && (
-            <NotesView taskId={taskId} version={task.updatedAt} onError={onError} />
-          )}
           {tab === 'chat' && task && (
             <ChatPanel task={task} onSent={() => void loadTask()} onError={onError} />
           )}
           {tab === 'criteria' && task && (
             <CriteriaReview task={task} onDone={() => void loadTask()} onError={onError} />
           )}
-          {tab === 'features' &&
-            task &&
-            // Until the plan is approved this tab is where it is discussed and approved.
-            (task.plan ? (
-              <PlanReview
-                task={task}
-                version={task.updatedAt}
-                onDone={() => void loadTask()}
-                onError={onError}
-              />
-            ) : (
-              <FeatureList features={task.features} lastVerify={task.loop?.lastVerify ?? null} />
-            ))}
           {tab === 'changes' && (
             <>
               <CommitList taskId={taskId} commits={commits} onError={onError} />

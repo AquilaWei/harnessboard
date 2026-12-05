@@ -22,7 +22,7 @@ end-to-end runs.
 | Package           | What it holds                                                          |
 | ----------------- | ---------------------------------------------------------------------- |
 | `packages/shared` | Types and pure helpers used by every other package                     |
-| `packages/core`   | Runner, scheduler, loop mode, worktrees and the SQLite store           |
+| `packages/core`   | Runner, scheduler, PM workflow, worktrees and the SQLite store         |
 | `packages/server` | `hb` CLI, HTTP API and static file server; published as `harnessboard` |
 | `packages/web`    | React web board, bundled into the server package at build time         |
 | `android`         | Android app that opens the board (Kotlin, Gradle)                      |

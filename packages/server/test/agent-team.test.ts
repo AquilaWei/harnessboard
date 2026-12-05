@@ -16,20 +16,18 @@ beforeEach(() => {
     repoPath: '/repo',
     baseRef: 'main',
     workspace: 'worktree',
-    workflow: 'pm',
     pm: {
       agentId: 'claude',
       model: null,
       effort: null,
       workers: [{ agentId: 'claude', models: [null] }],
     },
-    mode: 'single',
     verifyCommand: null,
     acceptance: 'Review',
     confirmPlan: true,
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    agents: { implementer: 'claude' },
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
+    permission: { allowedTools: [] },
   });
   task = store.updateTask(task.id, { status: 'running' });
   harness = {

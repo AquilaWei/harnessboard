@@ -6,19 +6,76 @@ import { Store } from '../src/store.js';
 import { tempDir } from './helpers.js';
 
 const newTask = {
+  pm: {
+    agentId: 'claude',
+    model: null,
+    effort: null,
+    workers: [{ agentId: 'claude', models: [null] }],
+  },
   title: 't',
   prompt: 'do it',
   repoPath: '/repo',
   baseRef: 'main',
   workspace: 'worktree' as const,
-  mode: 'single' as const,
   verifyCommand: null,
   acceptance: null,
   confirmPlan: false,
-  agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+  agents: { implementer: 'claude' },
   contextPolicy: { size: 'small' as const },
-  permission: { allowedTools: [], skipPermissions: false },
+  permission: { allowedTools: [] },
 };
+
+/** A store whose task 1 belongs to the retired kanban workflow. */
+function storeWithLegacyTask(): { store: Store; file: string } {
+  const file = path.join(tempDir('db'), 'harness.db');
+  const store = new Store(file);
+  store.createTask({ ...newTask, title: 'old' });
+  const db = new DatabaseSync(file);
+  db.exec(`UPDATE tasks SET workflow = 'legacy' WHERE id = 1`);
+  db.close();
+  return { store, file };
+}
+
+describe('tasks of the retired workflows', () => {
+  it('are left out of the task list', () => {
+    const { store } = storeWithLegacyTask();
+    store.createTask({ ...newTask, title: 'new' });
+    expect(store.listTasks().map((t) => t.title)).toEqual(['new']);
+  });
+
+  it('are not found by id', () => {
+    const { store } = storeWithLegacyTask();
+    expect(store.getTask(1)).toBeUndefined();
+  });
+
+  it('are listed as legacy tasks', () => {
+    const { store } = storeWithLegacyTask();
+    expect(store.legacyTasks()).toEqual([
+      {
+        id: 1,
+        title: 'old',
+        status: 'backlog',
+        repoPath: '/repo',
+        worktreePath: null,
+        workspace: 'worktree',
+      },
+    ]);
+  });
+});
+
+describe('a database backup', () => {
+  it('holds the tasks of the database', () => {
+    const { store } = storeWithLegacyTask();
+    const copy = path.join(tempDir('backup'), 'nested', 'copy.db');
+    store.backup(copy);
+    expect(new Store(copy).legacyTasks().map((t) => t.title)).toEqual(['old']);
+  });
+
+  it('refuses to overwrite an existing file', () => {
+    const { store, file } = storeWithLegacyTask();
+    expect(() => store.backup(file)).toThrow();
+  });
+});
 
 describe('Store', () => {
   it('adds event lookup indexes to an existing database without changing its history', () => {
@@ -127,35 +184,9 @@ describe('Store', () => {
   it('remembers the latest reported context window', () => {
     const store = new Store(':memory:');
     const { id } = store.createTask(newTask);
-    store.startSession('s1', id, 'implementer', 'claude', 's1');
+    store.startSession('s1', id, 'worker', 'claude', 's1');
     store.updateSessionContext('s1', 100, 1_000_000);
     expect(store.lastKnownContextWindow('claude')).toBe(1_000_000);
-  });
-
-  it('stores the mode and verify command of a loop task', () => {
-    const store = new Store(':memory:');
-    const { id } = store.createTask({ ...newTask, mode: 'loop', verifyCommand: 'npm test' });
-    const task = store.getTask(id)!;
-    expect([task.mode, task.verifyCommand]).toEqual(['loop', 'npm test']);
-  });
-
-  it('upgrades a database from before loop mode, keeping its tasks as single', () => {
-    const file = path.join(tempDir('db'), 'harness.db');
-    const old = new DatabaseSync(file);
-    old.exec(`CREATE TABLE tasks (
-       id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL,
-       repo_path TEXT NOT NULL, base_ref TEXT NOT NULL, branch TEXT, worktree_path TEXT,
-       status TEXT NOT NULL, context_policy TEXT NOT NULL, permission TEXT NOT NULL,
-       resume_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-     CREATE TABLE sessions (id TEXT PRIMARY KEY, task_id INTEGER NOT NULL, started_at INTEGER NOT NULL,
-       ended_at INTEGER, end_reason TEXT, context_tokens INTEGER NOT NULL DEFAULT 0,
-       context_window INTEGER);
-     CREATE TABLE events (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, session_id TEXT, ts INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
-     INSERT INTO tasks VALUES (1, 't', 'p', '/r', 'main', NULL, NULL, 'done', '{}',
-       '{"allowedTools":[],"skipPermissions":false}', NULL, 0, 0);
-     DROP INDEX IF EXISTS events_session_kind; DROP INDEX IF EXISTS events_task_kind; PRAGMA user_version = 1;`);
-    old.close();
-    expect(new Store(file).getTask(1)!.mode).toBe('single');
   });
 
   it('lists every event of one kind in order', () => {
@@ -193,67 +224,10 @@ describe('Store', () => {
     ]);
   });
 
-  it('upgrades tasks from before plan approval as already approved', () => {
-    const file = path.join(tempDir('db'), 'harness.db');
-    const first = new Store(file);
-    const { id } = first.createTask({ ...newTask, mode: 'loop', verifyCommand: 'npm test' });
-    first.close();
-    const db = new DatabaseSync(file);
-    db.exec(
-      'ALTER TABLE tasks DROP COLUMN workflow; ALTER TABLE tasks DROP COLUMN pm; ALTER TABLE tasks DROP COLUMN english_title; ALTER TABLE tasks DROP COLUMN branch_slug;',
-    );
-    db.exec(
-      `DROP TABLE devices; DROP TABLE counters; ALTER TABLE tasks DROP COLUMN acceptance;
-       ALTER TABLE tasks DROP COLUMN confirm_plan; ALTER TABLE tasks DROP COLUMN workspace; ALTER TABLE tasks DROP COLUMN start_commit;
-       ALTER TABLE tasks DROP COLUMN end_commit; ALTER TABLE tasks DROP COLUMN prior_spans; ALTER TABLE tasks DROP COLUMN deferred; ALTER TABLE tasks DROP COLUMN queue_order;
-       DROP INDEX IF EXISTS events_session_kind; DROP INDEX IF EXISTS events_task_kind; PRAGMA user_version = 3;`,
-    );
-    db.close();
-    const upgraded = new Store(file).getTask(id)!;
-    expect(upgraded.confirmPlan).toBe(false);
-    expect(upgraded.queueOrder).toBeNull();
-  });
-
   it('stores approved acceptance criteria on the task', () => {
     const store = new Store(':memory:');
     const { id } = store.createTask(newTask);
     expect(store.updateTask(id, { acceptance: '- prints hi' }).acceptance).toBe('- prints hi');
-  });
-
-  it('upgrades tasks from before acceptance criteria as having none', () => {
-    const file = path.join(tempDir('db'), 'harness.db');
-    const first = new Store(file);
-    const { id } = first.createTask(newTask);
-    first.close();
-    const db = new DatabaseSync(file);
-    db.exec(
-      'ALTER TABLE tasks DROP COLUMN workflow; ALTER TABLE tasks DROP COLUMN pm; ALTER TABLE tasks DROP COLUMN english_title; ALTER TABLE tasks DROP COLUMN branch_slug;',
-    );
-    db.exec(
-      `DROP TABLE devices; ALTER TABLE tasks DROP COLUMN acceptance;
-       ALTER TABLE tasks DROP COLUMN workspace; ALTER TABLE tasks DROP COLUMN start_commit;
-       ALTER TABLE tasks DROP COLUMN end_commit; ALTER TABLE tasks DROP COLUMN prior_spans; ALTER TABLE tasks DROP COLUMN deferred; ALTER TABLE tasks DROP COLUMN queue_order; DROP INDEX IF EXISTS events_session_kind; DROP INDEX IF EXISTS events_task_kind; PRAGMA user_version = 5;`,
-    );
-    db.close();
-    expect(new Store(file).getTask(id)!.acceptance).toBeNull();
-  });
-
-  it('reads tasks from before the workspace choice as worktree tasks', () => {
-    const file = path.join(tempDir('db'), 'harness.db');
-    const first = new Store(file);
-    const { id } = first.createTask(newTask);
-    first.close();
-    const db = new DatabaseSync(file);
-    db.exec(
-      'ALTER TABLE tasks DROP COLUMN workflow; ALTER TABLE tasks DROP COLUMN pm; ALTER TABLE tasks DROP COLUMN english_title; ALTER TABLE tasks DROP COLUMN branch_slug;',
-    );
-    db.exec(
-      `ALTER TABLE tasks DROP COLUMN workspace; ALTER TABLE tasks DROP COLUMN start_commit;
-       ALTER TABLE tasks DROP COLUMN end_commit; ALTER TABLE tasks DROP COLUMN prior_spans; ALTER TABLE tasks DROP COLUMN deferred; ALTER TABLE tasks DROP COLUMN queue_order; DROP INDEX IF EXISTS events_session_kind; DROP INDEX IF EXISTS events_task_kind; PRAGMA user_version = 9;`,
-    );
-    db.close();
-    const task = new Store(file).getTask(id)!;
-    expect([task.workspace, task.startCommit]).toEqual(['worktree', null]);
   });
 
   it('stores a base task with no start commit until it starts', () => {
@@ -278,28 +252,10 @@ describe('Store', () => {
     expect([task.endCommit, task.priorSpans]).toEqual(['def456', [{ from: 'a', to: 'b' }]]);
   });
 
-  it('gives tasks from before end commits no end and no earlier stretches', () => {
-    const file = path.join(tempDir('db'), 'harness.db');
-    const first = new Store(file);
-    const { id } = first.createTask({ ...newTask, workspace: 'base' });
-    first.close();
-    const db = new DatabaseSync(file);
-    db.exec(
-      'ALTER TABLE tasks DROP COLUMN workflow; ALTER TABLE tasks DROP COLUMN pm; ALTER TABLE tasks DROP COLUMN english_title; ALTER TABLE tasks DROP COLUMN branch_slug;',
-    );
-    db.exec(
-      `ALTER TABLE tasks DROP COLUMN end_commit; ALTER TABLE tasks DROP COLUMN prior_spans; ALTER TABLE tasks DROP COLUMN deferred; ALTER TABLE tasks DROP COLUMN queue_order;
-       DROP INDEX IF EXISTS events_session_kind; DROP INDEX IF EXISTS events_task_kind; PRAGMA user_version = 10;`,
-    );
-    db.close();
-    const task = new Store(file).getTask(id)!;
-    expect([task.endCommit, task.priorSpans]).toEqual([null, []]);
-  });
-
   it('stores an updated permission list as JSON', () => {
     const store = new Store(':memory:');
     const { id } = store.createTask(newTask);
-    const permission = { allowedTools: ['Bash(npm test)'], skipPermissions: false };
+    const permission = { allowedTools: ['Bash(npm test)'] };
     expect(store.updateTask(id, { permission }).permission).toEqual(permission);
   });
 });
@@ -561,6 +517,7 @@ describe('Store devices', () => {
     const store = new Store(file);
     store.addDevice('Pixel', 'token-one', 1000);
     expect(store.listDevices().map((d) => d.name)).toEqual(['Pixel']);
-    expect(store.getTask(id)!.title).toBe('t');
+    // Tasks from before PM tasks belong to the retired workflows.
+    expect(store.legacyTasks().map((t) => t.id)).toEqual([id]);
   });
 });

@@ -37,6 +37,7 @@ it('saves an edited budget for a running task without starting it again', async 
       softPct: 30,
       hardPct: 75,
       compactPct: 30,
+      pmCompactPct: 30,
     });
     expect(onSaved).toHaveBeenCalledOnce();
     expect(onError).not.toHaveBeenCalled();
@@ -51,7 +52,6 @@ it('saves the PM compact threshold for a PM task', async () => {
   const task = {
     id: 24,
     status: 'running',
-    workflow: 'pm',
     contextPolicy: { size: 'medium' },
   } as TaskDetail;
   try {
@@ -76,20 +76,6 @@ it('saves the PM compact threshold for a PM task', async () => {
       compactPct: 30,
       pmCompactPct: 60,
     });
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
-
-it('shows no PM compact threshold for a task without a PM', async () => {
-  const container = document.createElement('div');
-  const root = createRoot(container);
-  const task = { id: 25, status: 'running', contextPolicy: { size: 'medium' } } as TaskDetail;
-  try {
-    await act(async () =>
-      root.render(<TaskContextEditor task={task} onSaved={vi.fn()} onError={vi.fn()} />),
-    );
-    expect(container.querySelectorAll('input')).toHaveLength(3);
   } finally {
     await act(async () => root.unmount());
   }

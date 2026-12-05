@@ -27,10 +27,6 @@ export interface HarnessConfig {
   dataDir: string;
   /** Agent profiles by id. `claude` always exists and implements tasks by default. */
   agents: Record<string, AgentProfile>;
-  /** Profile id that reviews new tasks' work; `null` for no review. */
-  defaultReviewer: string | null;
-  /** Profile id that implements new tasks while their implementer is out of quota. */
-  defaultImplementerFallback: string | null;
   port: number;
   maxConcurrent: number;
   /** 0–1; at or above this five-hour usage no session starts and running ones stop. */
@@ -41,12 +37,8 @@ export interface HarnessConfig {
   fallbackContextWindow: number;
   /** Retry interval when a quota error carries no reset time. */
   quotaRetryMinutes: number;
-  /** Upper bound on automatic session handoffs per task, to stop runaway loops. */
-  maxHandoffs: number;
-  /** A verify run that takes longer is killed and counts as failed. */
+  /** A PM integration's verify run that takes longer is killed and counts as failed. */
   verifyTimeoutMinutes: number;
-  /** Loop stall limit: unchanged implementer turns pause for review; unverified progress also stops. */
-  loopStallSessions: number;
   /** Applied to new tasks before project and per-task settings. */
   defaultContextPolicy: ContextPolicy;
   /** Tool rules every task's sessions may use without asking, on top of the task's own. */
@@ -91,8 +83,6 @@ export type EditableSettings = Pick<
   | 'quotaPauseUtilization'
   | 'quotaPauseByProvider'
   | 'defaultContextPolicy'
-  | 'defaultReviewer'
-  | 'defaultImplementerFallback'
   | 'allowedTools'
   | 'reviewGuidelines'
   | 'remoteHosts'
@@ -104,8 +94,6 @@ export const EDITABLE_SETTINGS = [
   'quotaPauseUtilization',
   'quotaPauseByProvider',
   'defaultContextPolicy',
-  'defaultReviewer',
-  'defaultImplementerFallback',
   'allowedTools',
   'reviewGuidelines',
   'remoteHosts',
@@ -139,8 +127,6 @@ export function defaultConfig(env: Env = process.env): HarnessConfig {
   return {
     dataDir: env[`${ENV_PREFIX}HOME`] ?? paths.data,
     agents: defaultAgents(),
-    defaultReviewer: null,
-    defaultImplementerFallback: null,
     port: 4317,
     maxConcurrent: 1,
     tokenSpike: { enabled: true, windowSeconds: 60, maxTokens: 100_000 },
@@ -148,9 +134,7 @@ export function defaultConfig(env: Env = process.env): HarnessConfig {
     quotaPauseByProvider: {},
     fallbackContextWindow: 200_000,
     quotaRetryMinutes: 15,
-    maxHandoffs: 20,
     verifyTimeoutMinutes: 10,
-    loopStallSessions: 3,
     defaultContextPolicy: { size: 'medium' },
     allowedTools: [],
     reviewGuidelines: [],
@@ -191,11 +175,11 @@ export function loadConfig(
   const fromFile = readJsonIfExists(options.configFile ?? userConfigFile(env)) as
     Partial<HarnessConfig> | undefined;
   const defaults = defaultConfig(env);
-  // Profiles merge by id so a file that only adds a reviewer keeps the default `claude`.
+  // Profiles merge by id so a file that only adds a profile keeps the default `claude`.
   const fromUser: HarnessConfig = {
     ...defaults,
     ...fromFile,
-    agents: { ...defaults.agents, ...fromFile?.agents },
+    agents: { ...defaults.agents, ...supportedProfiles(fromFile?.agents) },
     // Nested like agents: a file that only enables local AI keeps the default models.
     localAi: {
       ...defaults.localAi,
@@ -213,6 +197,24 @@ export function loadConfig(
   };
   validate(merged);
   return merged;
+}
+
+/**
+ * The profiles of a user config file without those for CLIs Harnessboard no longer drives
+ * (the Gemini CLI was retired), so an old file still loads; each one dropped is reported.
+ */
+function supportedProfiles(
+  agents: Record<string, AgentProfile> | undefined,
+): Record<string, AgentProfile> {
+  const kept: Record<string, AgentProfile> = {};
+  for (const [id, profile] of Object.entries(agents ?? {})) {
+    if ((profile.provider as string) === 'gemini') {
+      console.warn(`Ignoring agent profile "${id}": the Gemini CLI is no longer supported.`);
+    } else {
+      kept[id] = profile;
+    }
+  }
+  return kept;
 }
 
 /** Reads `.harnessboard.json` from a repository root; empty when absent. */
@@ -304,9 +306,7 @@ export function validate(config: HarnessConfig): void {
     'maxConcurrent',
     'fallbackContextWindow',
     'quotaRetryMinutes',
-    'maxHandoffs',
     'verifyTimeoutMinutes',
-    'loopStallSessions',
   ];
   for (const key of positiveInts) {
     const value = config[key];
@@ -385,13 +385,6 @@ export function validate(config: HarnessConfig): void {
         `config agents.${id}.effort must be a reasoning effort such as "high", got ${JSON.stringify(profile.effort)}`,
       );
     }
-  }
-  if (config.defaultReviewer !== null && !config.agents[config.defaultReviewer]) {
-    throw new Error(`config defaultReviewer "${config.defaultReviewer}" is not an agent profile`);
-  }
-  const fallback = config.defaultImplementerFallback;
-  if (fallback !== null && !config.agents[fallback]) {
-    throw new Error(`config defaultImplementerFallback "${fallback}" is not an agent profile`);
   }
 }
 

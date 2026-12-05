@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultConfig,
   loadConfig,
@@ -25,6 +25,10 @@ describe('userConfigFile', () => {
   it('lives in the platform config folder without HARNESSBOARD_HOME', () => {
     expect(userConfigFile({})).toMatch(/harnessboard[/\\](Config[/\\])?config\.json$/);
   });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('loadConfig', () => {
@@ -134,17 +138,22 @@ describe('loadConfig', () => {
     );
   });
 
-  it('rejects a default reviewer that is not a profile', () => {
+  it('skips a profile of the retired Gemini adapter', () => {
     const file = path.join(tempDir('cfg'), 'config.json');
-    writeFileSync(file, JSON.stringify({ defaultReviewer: 'ghost' }));
-    expect(() => loadConfig({ env: {}, configFile: file })).toThrow(/defaultReviewer "ghost"/);
+    const gemini = { provider: 'gemini', command: 'gemini', model: null };
+    writeFileSync(file, JSON.stringify({ agents: { gemini } }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(Object.keys(loadConfig({ env: {}, configFile: file }).agents)).toEqual(['claude']);
   });
 
-  it('rejects a default implementer fallback that is not a profile', () => {
+  it('warns about a skipped Gemini profile by name', () => {
     const file = path.join(tempDir('cfg'), 'config.json');
-    writeFileSync(file, JSON.stringify({ defaultImplementerFallback: 'ghost' }));
-    expect(() => loadConfig({ env: {}, configFile: file })).toThrow(
-      /defaultImplementerFallback "ghost"/,
+    const old = { provider: 'gemini', command: 'gemini', model: null };
+    writeFileSync(file, JSON.stringify({ agents: { old } }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    loadConfig({ env: {}, configFile: file });
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring agent profile "old": the Gemini CLI is no longer supported.',
     );
   });
 

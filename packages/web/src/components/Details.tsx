@@ -5,7 +5,6 @@ import type { TaskDetail } from '@harnessboard/shared';
 import { TaskContextEditor } from './TaskContextEditor';
 import { TaskRepositoryEditor } from './TaskRepositoryEditor';
 import { ContextMeter } from './Meter';
-import { TaskAgentsEditor } from './TaskAgentsEditor';
 import { ModelUsage } from './UsageSummary';
 
 interface Props {
@@ -27,17 +26,8 @@ export function Details({ task, onSaved, onError }: Props) {
           {t('rules.edit')} · {t('fields.agents')}
         </summary>
         <PmDetails task={task} onSaved={onSaved} onError={onError} showUsage={false} />
-        {task.workflow !== 'pm' && (
-          <TaskAgentsEditor task={task} onSaved={onSaved} onError={onError} />
-        )}
       </details>
       <dl className="facts">
-        {task.workflow !== 'pm' && (
-          <>
-            <dt>{t('fields.mode')}</dt>
-            <dd>{t(`form.modes.${task.mode}`)}</dd>
-          </>
-        )}
         {task.verifyCommand && (
           <>
             <dt>{t('fields.verify')}</dt>
@@ -54,8 +44,6 @@ export function Details({ task, onSaved, onError }: Props) {
         <dd className="mono">{task.branch ?? '-'}</dd>
         <dt>{t('fields.worktree')}</dt>
         <dd className="mono">{task.worktreePath ?? '-'}</dd>
-        <dt>{t('fields.skip')}</dt>
-        <dd>{task.permission.skipPermissions ? `⚠ ${t('fields.skipOff')}` : t('fields.skipOn')}</dd>
       </dl>
       <TaskRepositoryEditor task={task} onSaved={onSaved} onError={onError} />
       <TaskContextEditor task={task} onSaved={onSaved} onError={onError} />

@@ -9,7 +9,7 @@ in its own window. **Click the icon and the board is there.**
 - **Builds:** .deb (Debian, Ubuntu), .rpm (Fedora, openSUSE) and AppImage (any distribution)
   on Linux, .dmg (Intel and Apple silicon) on macOS, an
   installer (.exe) on Windows.
-- **Still needed:** git and the agent CLIs (`claude`, `codex`, `gemini`). The app finds them the way
+- **Still needed:** git and the agent CLIs (`claude`, `codex`). The app finds them the way
   your terminal does, including `~/.local/bin`, nvm and Homebrew.
 - **Closing the window keeps it running** in the tray / menu bar, so tasks go on. Use
   **Quit Harnessboard** there to stop it; running agents are stopped cleanly. On a desktop

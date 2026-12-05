@@ -6,9 +6,9 @@ import type {
   AgentInfo,
   AgentProfile,
   DetectedAgent,
+  LegacyTask,
   ModelInfo,
   NewAgentProfile,
-  AgentsUpdate,
   CommitInfo,
   CreateTaskInput,
   DeletedTask,
@@ -17,7 +17,6 @@ import type {
   Task,
   TaskDetail,
   TaskView,
-  PlanView,
   TimelineEntry,
   WorktreeDiff,
 } from '@harnessboard/shared';
@@ -38,24 +37,20 @@ export class ApiClient {
     this.post<{ written: true; file: string }>('/pricing/apply', { id });
   agents = () => this.get<AgentInfo[]>('/agents');
   timeline = (id: number) => this.get<TimelineEntry[]>(`/tasks/${id}/timeline`);
-  plan = (id: number) => this.get<PlanView>(`/tasks/${id}/plan`);
   planFeedback = (id: number, message: string) =>
     this.post<Task>(`/tasks/${id}/plan/feedback`, { message });
-  approvePlan = (id: number, verifyCommand?: string) =>
-    this.post<Task>(`/tasks/${id}/plan/approve`, verifyCommand ? { verifyCommand } : {});
   approveCriteria = (id: number, criteria?: string) =>
     this.post<Task>(`/tasks/${id}/criteria/approve`, criteria ? { criteria } : {});
   requestSpecRevision = (id: number, message: string) =>
     this.post<Task>(`/tasks/${id}/spec-revision`, { message });
-  rejectSpecChange = (id: number) => this.post<Task>(`/tasks/${id}/spec-change/reject`);
   listTasks = () => this.get<TaskView[]>('/tasks');
+  legacyTasks = () => this.get<LegacyTask[]>('/legacy-tasks');
+  deleteLegacyTasks = () => this.send<{ backup: string | null }>('DELETE', '/legacy-tasks');
   getTask = (id: number) => this.get<TaskDetail>(`/tasks/${id}`);
   setRepository = (id: number, repo: string) =>
     this.send<Task>('PUT', `/tasks/${id}/repository`, { repo });
   setPm = (id: number, pm: import('@harnessboard/shared').PmConfig) =>
     this.send<Task>('PUT', `/tasks/${id}/pm`, pm);
-  convertToPm = (id: number, pm: import('@harnessboard/shared').PmConfig) =>
-    this.post<Task>(`/tasks/${id}/pm/convert`, pm);
   createTask = (input: CreateTaskInput) => this.post<TaskView>('/tasks', input);
   queueTask = (id: number) => this.post<Task>(`/tasks/${id}/queue`);
   planTask = (id: number, message?: string) =>
@@ -70,8 +65,6 @@ export class ApiClient {
   cleanupTask = (id: number) =>
     this.post<import('@harnessboard/shared').CacheCleanup>(`/tasks/${id}/cleanup`);
   completeTask = (id: number) => this.post<Task>(`/tasks/${id}/complete`);
-  setAutoApprove = (id: number, on: boolean) =>
-    this.send<Task>('PUT', `/tasks/${id}/auto-approve`, { on });
   agentModels = (id: string) => this.get<ModelInfo[]>(`/agents/${encodeURIComponent(id)}/models`);
   detectAgents = () => this.get<DetectedAgent[]>('/agents/detect');
   addAgent = (input: NewAgentProfile) => this.post<AgentProfile>('/agents', input);
@@ -80,15 +73,12 @@ export class ApiClient {
   mergeTask = (id: number) => this.post<MergeResult>(`/tasks/${id}/merge`);
   answerPermission = (id: number, decision: PermissionDecision) =>
     this.post<Task>(`/tasks/${id}/permission`, decision);
-  setAgents = (id: number, update: AgentsUpdate) =>
-    this.send<Task>('PUT', `/tasks/${id}/agents`, update);
   setAllowedTools = (id: number, rules: string[]) =>
     this.send<Task>('PUT', `/tasks/${id}/allowed-tools`, { rules });
   deleteTask = (id: number) => this.send<DeletedTask>('DELETE', `/tasks/${id}`);
   events = (id: number, after = 0) => this.get<StoredEvent[]>(`/tasks/${id}/events?after=${after}`);
   chat = (id: number) => this.get<ChatEntry[]>(`/tasks/${id}/chat`);
   sendChat = (id: number, message: string) => this.post<Task>(`/tasks/${id}/chat`, { message });
-  cancelChat = (id: number) => this.send<Task>('DELETE', `/tasks/${id}/chat/pending`);
   commits = (id: number) => this.get<CommitInfo[]>(`/tasks/${id}/commits`);
   diff = (id: number) => this.get<WorktreeDiff>(`/tasks/${id}/diff`);
 

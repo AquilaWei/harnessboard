@@ -55,15 +55,13 @@ beforeEach(() => {
     repoPath: repo,
     baseRef: 'main',
     workspace: 'base',
-    workflow: 'pm',
     pm,
-    mode: 'single',
     verifyCommand: null,
     acceptance: '- greeting works',
     confirmPlan: true,
     contextPolicy: {},
-    permission: { allowedTools: [], skipPermissions: false },
-    agents: { implementer: 'claude', reviewer: null, maxReviewRounds: 2 },
+    permission: { allowedTools: [] },
+    agents: { implementer: 'claude' },
   });
   task = store.updateTask(task.id, { worktreePath: repo });
   store.appendEvent(task.id, null, 'criteria_approved', { criteria: task.acceptance });
@@ -295,10 +293,10 @@ it('marks interrupted work stopped without replaying it after restart', async ()
   expect(workerRun).not.toHaveBeenCalled();
 });
 
-it('upgrades a pre-PM database with all tasks remaining legacy', () => {
+it('lists the tasks of a pre-PM database as old tasks to delete', () => {
   const file = path.join(tempDir('pm-upgrade'), 'harness.db');
   const initial = new Store(file);
-  const saved = initial.createTask({ ...task, workflow: 'legacy' });
+  const saved = initial.createTask(task);
   initial.close();
   const db = new DatabaseSync(file);
   db.exec(
@@ -306,18 +304,20 @@ it('upgrades a pre-PM database with all tasks remaining legacy', () => {
   );
   db.close();
   const upgraded = new Store(file);
-  expect(upgraded.getTask(saved.id)).toMatchObject({
-    workflow: 'legacy',
-    pm: null,
-    title: 'Greeting',
-  });
+  expect(upgraded.legacyTasks()).toMatchObject([{ id: saved.id, title: 'Greeting' }]);
   upgraded.close();
 });
 
 it('permits cross-platform workers while requiring a supported PM transport', () => {
-  host.config.agents.gemini = { provider: 'gemini', command: 'gemini', model: null };
+  host.config.agents.boxed = {
+    provider: 'codex',
+    command: 'codex',
+    model: null,
+    sandbox: 'docker',
+    sandboxImage: 'agents:1',
+  };
   expect(() =>
-    validatePm(host.config, { ...pm, workers: [{ agentId: 'gemini', models: [null] }] }),
+    validatePm(host.config, { ...pm, workers: [{ agentId: 'boxed', models: [null] }] }),
   ).not.toThrow();
 });
 
@@ -775,7 +775,6 @@ it('delegates through real managed CLI processes and resumes only after the chil
         effort: null,
         access: plan.access,
         allowedTools: ['mcp__harnessboard__*'],
-        skipPermissions: false,
         askPermission: false,
         managedWorker: true,
         mcpServers: plan.mcpServers!,
