@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.23 - 2026-12-05
+
+- 本機測試版：權限請求的處理程式獨立成一個模組，行為不變。
+
 ## 0.3.22 - 2026-12-05
 
 - 本機測試版：Codex PM 的固定說明改用 developer instructions，和 Claude Code PM 一樣不必在對話中重送。
