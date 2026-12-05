@@ -98,8 +98,8 @@ are merged key by key, so you can set only the keys you want to change.
 | `pmWatchdog.idleMinutes`            | 15      | Minutes without any transport event before an idle alert (at most 10080).   |
 | `pmWatchdog.repeatedCallLimit`      | 3       | Identical failed tool calls in a row that pause the worker (whole number).  |
 | `pmWatchdog.environmentRepeatLimit` | 2       | Same environment error in a row that pauses the worker (whole number).      |
-| `pmCoalescing.maxDelaySeconds`      | 20      | Longest an event waits for others; `0` turns coalescing off (at most 3600). |
-| `pmCoalescing.thresholdCap`         | 3       | A batch starts at min(running workers, this) waiting events (whole number). |
+| `pmCoalescing.maxDelaySeconds`      | 20      | Longest a result waits for others; `0` turns coalescing off (at most 3600). |
+| `pmCoalescing.thresholdCap`         | 3       | A PM turn starts at min(running workers, this) waiting results (whole no.). |
 
 Invalid values (negative, non-numeric, out of range) stop loading with a message naming the
 group. Changes apply to tasks started after a server restart.

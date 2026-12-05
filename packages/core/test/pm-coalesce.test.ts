@@ -10,7 +10,6 @@ const events = (patch: Partial<PendingEvents> = {}): PendingEvents => ({
   count: 1,
   oldestTs: Date.now(),
   urgent: false,
-  highRisk: false,
   ...patch,
 });
 
@@ -25,7 +24,7 @@ afterEach(() => {
 });
 
 describe('EventCoalescer.ready', () => {
-  it('starts a batch at once with fewer than two running workers', () => {
+  it('starts a turn at once with fewer than two running workers', () => {
     expect(coalescer.ready(1, events())).toBe(true);
   });
 
@@ -33,7 +32,7 @@ describe('EventCoalescer.ready', () => {
     expect(coalescer.ready(3, events({ count: 1 }))).toBe(false);
   });
 
-  it('starts a batch once the events reach the number of running workers', () => {
+  it('starts a turn once the events reach the number of running workers', () => {
     expect(coalescer.ready(2, events({ count: 2 }))).toBe(true);
   });
 
@@ -47,7 +46,7 @@ describe('EventCoalescer.ready', () => {
     expect(coalescer.ready(6, events({ count: 2 }))).toBe(true);
   });
 
-  it('starts a batch when the oldest event has waited the maximum delay', () => {
+  it('starts a turn when the oldest event has waited the maximum delay', () => {
     expect(coalescer.ready(3, events({ oldestTs: Date.now() - 20_000 }))).toBe(true);
   });
 
@@ -71,15 +70,11 @@ describe('EventCoalescer.ready', () => {
     expect(coalescer.ready(3, events())).toBe(true);
   });
 
-  it('starts a batch at once for a failed or stopped worker', () => {
+  it('starts a turn at once for a failed or stopped worker', () => {
     expect(coalescer.ready(3, events({ urgent: true }))).toBe(true);
   });
 
-  it('starts a batch at once for a high-risk permission', () => {
-    expect(coalescer.ready(3, events({ highRisk: true }))).toBe(true);
-  });
-
-  it('drops its timer when a batch starts', () => {
+  it('drops its timer when a turn starts', () => {
     coalescer.ready(3, events());
     coalescer.ready(1, events());
     expect(vi.getTimerCount()).toBe(0);

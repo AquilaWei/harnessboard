@@ -344,7 +344,7 @@ it('ends only the current turn when pausing and keeps the session', async () => 
   expect(works()[0]).toMatchObject({ sessionId: sessionBefore, status: 'awaiting_pm' });
 });
 
-it('wakes the PM directly for a pause, without a secretary update', async () => {
+it('wakes the PM directly for a pause, without a worker result', async () => {
   await startWorker();
   const plan = turns[0]!.plan;
   for (const id of ['1', '2']) {

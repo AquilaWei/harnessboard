@@ -18,7 +18,6 @@ import {
   pmAccept,
   pmTool,
   result,
-  secretaryEscalation,
   tempDir,
   writeScenario,
 } from './helpers.js';
@@ -71,8 +70,8 @@ function fakeRuns(): FakeRun[] {
 }
 
 /**
- * The PM sends the prompt-argument worker, whose runs follow as `workerRuns`; the secretary
- * passes on its delivery and the PM accepts.
+ * The PM sends the prompt-argument worker, whose runs follow as `workerRuns`, and accepts its
+ * delivery.
  */
 function workerScenario(...workerRuns: unknown[][][]): void {
   scenario(
@@ -88,7 +87,6 @@ function workerScenario(...workerRuns: unknown[][][]): void {
       pmTool('wait'),
     ),
     ...workerRuns,
-    secretaryEscalation(),
     oneTurn('pm-thread', pmAccept()),
   );
 }

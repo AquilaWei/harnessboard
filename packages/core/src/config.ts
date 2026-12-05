@@ -63,7 +63,7 @@ export interface HarnessConfig {
   localAi: LocalAiConfig;
   /** PM workflow: when a running worker counts as stuck. No model is involved. */
   pmWatchdog: WatchdogSettings;
-  /** PM workflow: how worker events are grouped before the secretary reads them. */
+  /** PM workflow: how worker results that arrive together are grouped into one PM turn. */
   pmCoalescing: CoalescingSettings;
 }
 

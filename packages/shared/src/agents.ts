@@ -58,7 +58,7 @@ export function isProfileId(id: string): boolean {
  * What a session was asked to do. Sessions recorded before the PM workflow was the only one
  * may carry older roles, such as `implementer` or `reviewer`; they are shown as they are.
  */
-export type AgentRole = 'pm' | 'worker' | 'secretary';
+export type AgentRole = 'pm' | 'worker';
 
 /**
  * A model a profile's CLI offers (`GET /api/agents/:id/models`), as the platform describes

@@ -87,6 +87,7 @@ export interface TaskApprovalRule {
   toolName: string;
   input: Record<string, unknown>;
   cwd: string;
+  /** `secretary`: recorded by the PM secretary, which was retired in 0.3.20. */
   actor: 'pm' | 'secretary';
   reason: string;
   sourceRequestId: string;
@@ -128,6 +129,7 @@ export interface PermissionDecision {
 
 /** What was decided, as kept in the task's history. */
 export interface PermissionDecisionRecord {
+  /** `secretary`: recorded by the PM secretary, which was retired in 0.3.20. */
   actor?: 'pm' | 'user' | 'secretary';
   sourceRuleId?: string;
   requestId: string;

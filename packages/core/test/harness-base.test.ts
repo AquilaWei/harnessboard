@@ -246,7 +246,7 @@ describe('a base task after the folder switched to another branch', () => {
 
   it('fails to restart without running an agent', async () => {
     const task = await restartedOnOtherBranch();
-    expect([harness.store.getTask(task.id)!.status, fakeRuns().length]).toEqual(['failed', 4]);
+    expect([harness.store.getTask(task.id)!.status, fakeRuns().length]).toEqual(['failed', 3]);
   });
 
   it('counts again from where the folder is when restarted on its branch again', async () => {
@@ -256,7 +256,7 @@ describe('a base task after the folder switched to another branch', () => {
     const later = git(repo, 'rev-parse', 'HEAD');
     harness.queueTask(task.id);
     await harness.waitForIdle();
-    expect([fakeRuns().length, harness.store.getTask(task.id)!.startCommit]).toEqual([5, later]);
+    expect([fakeRuns().length, harness.store.getTask(task.id)!.startCommit]).toEqual([4, later]);
   });
 });
 

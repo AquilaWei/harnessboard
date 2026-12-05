@@ -27,7 +27,7 @@ beforeEach(() => {
   repo = makeRepo();
   vi.stubEnv('FAKE_CODEX_SCENARIO', path.join(dir, 'codex-scenario.json'));
   vi.stubEnv('FAKE_CODEX_LOG', path.join(dir, 'runs.jsonl'));
-  // The Claude PM sends a Codex worker, then accepts its delivery (the secretary runs on Codex).
+  // The Claude PM sends a Codex worker, then accepts its delivery.
   vi.stubEnv(
     'FAKE_CLAUDE_SCENARIO',
     writeScenario(dir, [

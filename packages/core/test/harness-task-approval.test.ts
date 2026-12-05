@@ -37,14 +37,14 @@ it('keeps a worker waiting after storage failure and permits a safe retry', asyn
   const save = vi.spyOn(harness.store, 'updateTask').mockImplementationOnce(() => {
     throw new Error('disk full');
   });
-  expect(() =>
-    harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests', 'secretary'),
-  ).toThrow('disk full');
+  expect(() => harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests')).toThrow(
+    'disk full',
+  );
   await Promise.resolve();
   expect(reply).not.toHaveBeenCalled();
   expect(harness.permissionRequests(taskId)).toHaveLength(1);
   save.mockRestore();
-  harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests', 'secretary');
+  harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests');
   await Promise.resolve();
   expect(reply).toHaveBeenCalledWith({ behavior: 'allow' });
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toHaveLength(1);
@@ -55,10 +55,10 @@ it('rechecks queued requests and prevents duplicate approval records', async () 
   const second = harness['askPermission'](taskId, 'worker-b', 'claude-code', event, '/repo');
   expect(harness.permissionRequests(taskId)).toHaveLength(2);
   const requestId = harness.permissionRequests(taskId)[0]!.requestId;
-  harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests', 'pm');
+  harness['answerPmPermission'](taskId, requestId, 'allow', 'Run tests');
   await expect(first).resolves.toEqual({ behavior: 'allow' });
   await expect(second).resolves.toEqual({ behavior: 'allow' });
-  expect(() => harness['answerPmPermission'](taskId, requestId, 'allow', 'Retry', 'pm')).toThrow(
+  expect(() => harness['answerPmPermission'](taskId, requestId, 'allow', 'Retry')).toThrow(
     'expired',
   );
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toHaveLength(1);
@@ -71,7 +71,6 @@ it('revokes a saved rule without deleting the decision evidence', async () => {
     harness.permissionRequests(taskId)[0]!.requestId,
     'allow',
     'Run tests',
-    'pm',
   );
   await pending;
   const rule = harness.store.getTask(taskId)!.permission.approvalRules![0]!;
@@ -85,9 +84,9 @@ it('revokes a saved rule without deleting the decision evidence', async () => {
 it('does not create rules for denials or expired requests', async () => {
   const pending = harness['askPermission'](taskId, 'worker', 'claude-code', event, '/repo');
   const requestId = harness.permissionRequests(taskId)[0]!.requestId;
-  harness['answerPmPermission'](taskId, requestId, 'deny', 'Outside scope', 'pm');
+  harness['answerPmPermission'](taskId, requestId, 'deny', 'Outside scope');
   await expect(pending).resolves.toEqual({ behavior: 'deny', message: 'Outside scope' });
-  expect(() => harness['answerPmPermission'](taskId, requestId, 'allow', 'Late', 'pm')).toThrow(
+  expect(() => harness['answerPmPermission'](taskId, requestId, 'allow', 'Late')).toThrow(
     'expired',
   );
   expect(harness.store.getTask(taskId)!.permission.approvalRules).toBeUndefined();
@@ -100,7 +99,6 @@ it('reuses a persisted task rule after the harness restarts', async () => {
     harness.permissionRequests(taskId)[0]!.requestId,
     'allow',
     'Run tests',
-    'pm',
   );
   await pending;
   await harness.shutdown();

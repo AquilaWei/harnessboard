@@ -213,7 +213,7 @@ describe('merging a task whose base changed the same lines', () => {
 
   it('asks the PM to resolve the conflicts', async () => {
     await conflicted();
-    expect(fakeRuns()[4]!.received[0]).toContain('Resolve conflicts in hello.txt');
+    expect(fakeRuns()[3]!.received[0]).toContain('Resolve conflicts in hello.txt');
   });
 
   it('merges once the conflict is resolved and the PM accepted again', async () => {

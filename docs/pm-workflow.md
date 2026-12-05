@@ -32,59 +32,18 @@ available when the platform does not list a model. These controls are also avail
 when editing a stopped task's PM configuration.
 Only configured, explicitly permitted worker models can be dispatched.
 
-## PM-appointed secretary
+## Worker events
 
-After specification approval, the PM directly dispatches workers and may use
-`appoint_secretary` to select a permitted local Claude Code or Codex model. Dispatch
-ensures an appointment even when the PM omits it. Automatic selection prefers permitted
-model names containing haiku/mini/nano/small/flash, otherwise the first available local
-profile/model; names do not guarantee price. Include a lightweight model in the permitted
-pool, or let the PM explicitly select one. Appointment does not start a CLI.
+After specification approval the PM dispatches workers itself. Worker questions
+(`ask_pm`), deliveries, failures and stops wake the PM, which answers or directs the
+original worker with `continue_work`. Two kinds of event do not wake it:
 
-During execution, all worker progress, questions, delivery and failures pass through the
-secretary first. It summarizes routine progress and handles clearly authorized routine
-permissions. For a simple question completely answered by approved instructions, it can
-use `reply_worker` with a verbatim quote from the specification, assignment or applicable
-rules. The harness validates the quote and the original pending worker identity before
-resuming that worker. A repeat question after a secretary answer must go to the PM.
+- A nested child's delivery. Its parent worker is still running and goes on by itself;
+  the PM reads the result in its next turn.
+- `report_progress` notes. They are stored and shown in the Team panel, and the next PM
+  turn receives only each job's latest note.
 
-If uncertain for any reason, the secretary immediately uses `escalate_pm`. Technical
-decisions, scope changes, failures and delivery review require escalation; it cannot finish
-a batch while questions or deliveries remain unresolved. Escalation preserves the original
-worker IDs, questions and evidence. The PM personally answers or directs the original
-worker with `continue_work`; subsequent execution messages return to the secretary.
-The secretary cannot dispatch, edit files, contact the user or accept delivery.
-
-Each batch also includes the initial goal, scope and acceptance of only the workers
-referenced by its permissions, progress or results, plus their recorded PM
-`continue_work` instructions in chronological order. This includes permission-only
-batches and historical worker session IDs. Explicit later PM instructions can revise
-earlier task details; unclear conflicts still go to the PM. Routine work does not
-require every filename or command to appear in the top-level specification.
-These instructions survive restarts; old follow-ups that were never recorded are
-not reconstructed. Worker reports cannot create new authorization.
-
-The harness handles its own MCP tool confirmations directly. Higher-risk permissions are
-deterministically escalated by the secretary router without an extra model call. User
-messages still wake the PM directly and preempt an active secretary batch.
-
-Each batch starts a fresh conversation with approved instructions and pending events,
-without the PM/worker transcript. Concurrent events remain pending for a later batch.
-A batch ends after handling its supplied messages and permissions, even while workers
-are still running. If the model completes its turn without `finish_batch` or
-`escalate_pm`, the router hands that batch to the PM and keeps the secretary available;
-unanswered permissions remain pending.
-Failure, 60-second timeout or quota exhaustion escalates once and suspends secretary
-processing. After 10 minutes the next batch tries the same secretary again if its model is
-still permitted and its provider has quota; the PM can also reappoint one sooner. If no permitted local profile is available, a visible
-notice records that the PM handles events directly. Restart preserves appointment and
-cursor; expired permissions and worker questions cannot be answered again. Existing PM
-tasks adopt the router when their workflow next starts; running processes need a restart.
-
-The Team panel shows the secretary below the PM, with its model, status, batch history,
-tokens and cost. Its usage is included in task totals and excluded from PM/worker totals;
-permission history identifies decisions made by the secretary. Lightweight models still
-use tokens: compare total task cost and PM run count when evaluating savings.
+User messages and watchdog alerts wake the PM at once.
 
 ```bash
 hb add "Add a dark mode toggle" --pm claude --pm-model sonnet \
@@ -112,8 +71,8 @@ PM and worker session exactly once; missing provider usage stays unknown.
 
 The watchdog finds stuck managed workers **without calling any model**. It only notifies
 the PM or pauses one worker; it never cancels or kills work, deletes files or worktrees, or
-dispatches again. Alerts are recorded as `watchdog` events and wake the PM directly, so the
-secretary and event coalescing never delay them. There is no polling: each running worker
+dispatches again. Alerts are recorded as `watchdog` events and wake the PM directly, so
+event coalescing never delays them. There is no polling: each running worker
 has one deadline timer and one idle timer, and nothing scans.
 
 - **Expected time.** `dispatch`, `edit_work` and `continue_work` accept an optional
@@ -144,28 +103,23 @@ has one deadline timer and one idle timer, and nothing scans.
 
 Thresholds are the `pmWatchdog` settings in [configuration](configuration.md).
 
-## Secretary event coalescing
+## Event coalescing
 
-With fewer than two managed workers running, every worker event starts a secretary batch at
-once, as before. While two or more run and the secretary is idle, the harness holds events
-(worker results and low-risk permission requests) and starts one batch when either:
+With fewer than two managed workers running, every worker result wakes the PM at once.
+While two or more run, the harness holds results and starts one PM turn when either:
 
-- the waiting events reach the smaller of the number of running workers and the threshold
-  cap (default 3), or
-- the oldest waiting event has waited the maximum delay (default 20 seconds). A delay of 0
-  turns coalescing off.
+- the waiting results reach the smaller of the number of running workers and the
+  threshold cap (default 3), or
+- the oldest waiting result has waited the maximum delay (default 20 seconds). A delay of
+  0 turns coalescing off.
 
-A batch always takes every waiting event, in arrival order, once. These start it at once:
-a worker failure or stop, a delivery after which fewer than two workers run, and
-high-risk permissions (which go straight to the PM). A user message or a watchdog alert wakes
-the PM turn immediately; that turn lists the worker results the secretary has not reviewed
-yet, so none is hidden, and the PM turn then moves the secretary's cursor past them.
-Waiting costs a worker blocked on a permission up to the maximum delay.
+The turn reads every waiting result, in arrival order, once. A worker failure or stop, and
+a delivery after which fewer than two workers run, start it at once. A user message or a
+watchdog alert wakes the PM immediately, and that turn also shows the held results.
 
-The only timer is armed from the oldest waiting event's own timestamp and is cleared when a
-batch or PM turn takes the events, when the secretary fails, and when the task stops. After a
-restart the first PM turn sees the unreviewed results. Without a secretary behaviour is
-unchanged. Settings: `pmCoalescing` in [configuration](configuration.md).
+The only timer is armed from the oldest waiting result's own timestamp and is cleared when
+a PM turn takes the results and when the task stops. After a restart the first PM turn sees
+the results it has not read. Settings: `pmCoalescing` in [configuration](configuration.md).
 
 ## Delegation and permissions
 
@@ -323,8 +277,8 @@ Electron upgrade. Check these before release:
 - Leave a real worker stuck (for example a command that hangs, or a missing tool it keeps
   retrying) and expect a `watchdog` alert in the PM turn and a pause for repeated failure.
 - Compare the PM's `expectedMinutes` with the actual run time for several real jobs.
-- With two or more workers, compare secretary batch count and tokens against the earlier
-  one-batch-per-event behaviour.
+- With two or more workers, compare the PM turn count and tokens against one turn per
+  worker result.
 - Restart an interrupted task explicitly. Expect the PM to see stopped workers and inspect
   existing files before continuing, without requesting unchanged specification approval.
 
@@ -332,17 +286,16 @@ PM tasks also accept existing folders without Git or commits. These tasks run in
 
 ## 使用者溝通與授權
 
-執行訊息固定由 Worker → 秘書 → PM → 使用者傳遞。PM 的 `ask_user` 與 `forward_permission`
-會建立使用者待辦；worker 用 `ask_pm`，秘書只能引用已核准指示回覆或升級給 PM。
-秘書失敗或不可用時由 PM 接手。PM 等待回答期間仍以事件喚醒處理其他已核准工作，
+執行訊息固定由 Worker → PM → 使用者傳遞。PM 的 `ask_user` 與 `forward_permission`
+會建立使用者待辦；worker 用 `ask_pm` 問 PM。PM 等待回答期間仍以事件喚醒處理其他已核准工作，
 不輪詢；新增問題會被拒絕，原問題保持不變，PM 必須保留其餘決策直到原問題回答。
 
 PM 任務未轉交的底層 CLI 請求只供內部審查。PM 不確定權限決策時應使用
 `forward_permission`，附上原因、影響與建議，不用 `ask_user`。轉交後使用者可在
 任務面板直接允許一次、允許並新增任務或全域規則，或拒絕並附訊息；決策記為使用者，
-PM 和秘書都不能再代答。轉交不占用一般問題的未回答名額；停止或重啟會使請求失效。
+PM 不能再代答。轉交不占用一般問題的未回答名額；停止或重啟會使請求失效。
 一般文字回答仍只作 PM 背景資訊，不自動批准任何 CLI 請求。
-團隊面板分別呈現等待秘書審查、等待 PM 決策及 PM 等待使用者回答，其他工作可同時執行。
+團隊面板分別呈現等待 PM 決策及 PM 等待使用者回答，其他工作可同時執行。
 重啟不恢復舊 CLI 授權，舊 worker 標記中斷，由 PM 明確續派；歷史事件不改寫。
 
 ## Provider usage balance
@@ -363,7 +316,7 @@ replacement. Only the task's permitted worker pool is eligible.
 
 ## Exact task approvals
 
-Permission routing is task rules → secretary → PM. A secretary or PM allowance first
+Permission routing is task rules → PM. A PM allowance first
 persists the full tool arguments, actual working directory, reviewer, reason and source
 request/session in the task. Later identical operations in that task reuse the approval,
 including across workers and restarts; queued requests are checked again after approval.
@@ -375,7 +328,7 @@ When authorization is uncertain, the PM uses `forward_permission` with the curre
 `requestId`, `sessionId`, `ts`, and a `message` explaining reason, impact and recommendation.
 Only these forwarded requests appear in the PM task's Allow/Deny UI, including its needs-you
 indicator and browser/phone notifications. They do not consume the single unanswered
-`ask_user` slot. Neither the PM nor the secretary may answer them or automatically release
+`ask_user` slot. The PM may not answer them or automatically release
 them using a new exact approval rule. The user can allow once, add task/global tool rules,
 or deny with a message, just as in a normal task. Global rules remain unavailable to PM tools.
 The worker receives the decision, history attributes it to the user, and the PM wakes with
@@ -441,4 +394,4 @@ quota and interruption recovery rules as managed workers. The coordinator handle
 escalations without blocking on its own permission requests. Existing changes survive
 interruptions. Review the actual integrated HEAD and tests before submitting acceptance;
 PM-owned implementation counts as completed implementation work. Publishing still
-requires user authorization. The secretary remains limited to its management tools.
+requires user authorization.

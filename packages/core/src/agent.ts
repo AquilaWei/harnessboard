@@ -15,7 +15,7 @@ export interface SessionSpec {
   /** Codex reviews write test/build output here while the repository stays read-only. */
   reviewScratchDir?: string;
   reviewSourceDir?: string;
-  /** Secretary batches use only their task-scoped MCP tools, without built-in tools. */
+  /** The session uses only its MCP tools, without the CLI's built-in tools. */
   toolsOnly?: boolean;
   managedWorker?: boolean;
   mcpServers?: Record<string, SessionMcpServer>;

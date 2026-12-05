@@ -64,8 +64,8 @@ function fakeRuns(): FakeRun[] {
  * the second run of the fake CLI.
  */
 function workerScenario(...turns: unknown[][]): void {
-  const [dispatch, , secretary, accept] = toReview();
-  scenario(dispatch!, turns, secretary!, accept!);
+  const [dispatch, , accept] = toReview();
+  scenario(dispatch!, turns, accept!);
 }
 
 /** A worker turn that ends at 35% context, then the compaction the harness asks for. */

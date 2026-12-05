@@ -75,8 +75,8 @@ function scenario(...sessions: unknown[][][]) {
 /** The PM's first turn spends past the 100k-token window, then hangs until stopped. */
 const pmSpike = [[init('pm-thread'), call('one', 100_001), { __hang: true }]];
 
-/** After the PM's dispatch turn, a quiet worker, the secretary and the PM's acceptance. */
-const [, quietWorker, secretary, accept] = toReview(
+/** After the PM's dispatch turn, a quiet worker and the PM's acceptance. */
+const [, quietWorker, accept] = toReview(
   init('worker-thread'),
   assistantText('done', 1_000),
   result('done'),
@@ -85,7 +85,6 @@ const [, quietWorker, secretary, accept] = toReview(
 const toReviewAfter = (...lines: unknown[]) => [
   [[init('pm-thread'), ...lines, ...pmDispatchAndWait(), result('Step complete')]],
   quietWorker!,
-  secretary!,
   accept!,
 ];
 

@@ -1341,7 +1341,7 @@ export class Harness {
 
   /**
    * Removes what only a task's agents used while it ran: PM worker worktrees, reviewer
-   * scratch folders and the secretary's folder. Runs when a task becomes done, not for tasks
+   * scratch folders and the retired secretary's folder. Runs when a task becomes done, not for tasks
    * that were already done, so folders from before this existed stay until deleted by hand.
    * Branches stay, so worker commits remain reachable.
    */
@@ -1363,7 +1363,7 @@ export class Harness {
     }
     for (const dir of [
       workers,
-      // `evidence` only exists for tasks of the retired kanban workflow.
+      // `evidence` and `pm-secretary` only exist for tasks run before they were retired.
       ...['review-scratch', 'pm-secretary', 'evidence'].map((name) =>
         path.join(this.config.dataDir, name, String(task.id)),
       ),
@@ -1643,8 +1643,8 @@ export class Harness {
             permissions: (id) => this.permissionRequests(id),
             forwardPermission: (id, requestId, sessionId, ts, message) =>
               this.forwardPermission(id, requestId, sessionId, ts, message),
-            answer: (id, requestId, behavior, reason, actor = 'pm') =>
-              this.answerPmPermission(id, requestId, behavior, reason, actor),
+            answer: (id, requestId, behavior, reason) =>
+              this.answerPmPermission(id, requestId, behavior, reason),
             notice: (id, message) => this.notice(id, message),
             updated: (id) =>
               this.emit({ type: 'task', taskId: id, status: this.requireTask(id).status }),
@@ -1788,7 +1788,6 @@ export class Harness {
     // A resumed turn may report no usage (e.g. `/compact`), so start from what is known.
     let tokens = plan.resume?.contextTokens ?? 0;
     const started = Date.now();
-    const secretaryQuota = new AbortController();
     const previous = this.store
       .eventsOfKinds(task.id, ['usage', 'usage_checkpoint'])
       .findLast(
@@ -1809,8 +1808,7 @@ export class Harness {
           const used = Math.round((this.quotas.get(provider)?.fiveHourUtilization ?? 0) * 100);
           const level = Math.round(quotaPauseLevel(this.config, provider) * 100);
           this.notice(task.id, `Paused for quota: ${provider} at ${used}% (pause level ${level}%)`);
-          if (plan.role === 'secretary') secretaryQuota.abort();
-          else this.running.get(task.id)?.abort();
+          this.running.get(task.id)?.abort();
         },
       });
       // Quota may have changed while this session was being prepared, before registration.
@@ -1840,7 +1838,7 @@ export class Harness {
       this.dropPermissions(task.id);
     };
     const reviewScratchDir =
-      provider === 'codex' && plan.access === 'readOnly' && plan.role !== 'secretary'
+      provider === 'codex' && plan.access === 'readOnly'
         ? path.join(this.config.dataDir, 'review-scratch', String(task.id), sessionId)
         : null;
     if (reviewScratchDir) await mkdir(reviewScratchDir, { recursive: true });
@@ -1870,7 +1868,7 @@ export class Harness {
         ...(plan.mcpServers ? { mcpServers: plan.mcpServers } : {}),
         access: plan.access,
         ...(plan.toolsOnly ? { toolsOnly: true } : {}),
-        // Read-only sessions (the PM and its secretary) only get the harness's own tools.
+        // Read-only sessions (the PM) only get the harness's own tools.
         allowedTools: [
           ...(plan.mcpServers ? ['mcp__harnessboard__*'] : []),
           ...(plan.access === 'readOnly'
@@ -1887,9 +1885,9 @@ export class Harness {
           : resolveThresholds(task.contextPolicy),
       wrapUp,
       // Every role: compacted only once its turn has ended, never in the middle of work.
-      compact: plan.role !== 'secretary' && !plan.noCompact,
+      compact: !plan.noCompact,
       contextWindow: window,
-      signal: plan.role === 'secretary' ? AbortSignal.any([signal, secretaryQuota.signal]) : signal,
+      signal,
       onEvent: (event) => {
         if (event.kind === 'init' && event.sessionId) {
           this.store.setAgentSessionId(sessionId, event.sessionId);
@@ -2016,7 +2014,7 @@ export class Harness {
       if (!waiting) this.permissions.set(taskId, (waiting = new Map()));
       waiting.set(request.requestId, { request, provider, resolve });
       this.store.appendEvent(taskId, sessionId, 'permission_request', request);
-      this.pms.get(taskId)?.notify('routine');
+      this.pms.get(taskId)?.notify('decision');
     });
   }
 
@@ -2083,12 +2081,11 @@ export class Harness {
     requestId: string,
     behavior: 'allow' | 'deny',
     reason: string,
-    actor: 'pm' | 'secretary',
   ): void {
     const pending = this.permissions.get(id)?.get(requestId);
     if (!pending) throw new Error('Permission request is expired or not pending');
     if (pending.request.forwardNote !== undefined)
-      throw new Error('Permission request is awaiting the user; PM and secretary cannot answer it');
+      throw new Error('Permission request is awaiting the user; the PM cannot answer it');
     if (behavior === 'allow') {
       const current = this.requireTask(id);
       const rule = {
@@ -2096,7 +2093,7 @@ export class Harness {
         toolName: pending.request.toolName,
         input: approvalInput(pending.request.input ?? {}),
         cwd: pending.request.cwd ?? '',
-        actor,
+        actor: 'pm' as const,
         reason,
         sourceRequestId: requestId,
         sourceSessionId: pending.request.sessionId,
@@ -2116,7 +2113,7 @@ export class Harness {
       rules: [],
       message: reason,
       auto: false,
-      actor,
+      actor: 'pm',
     });
     if (behavior === 'allow') {
       for (const queued of this.permissions.get(id)?.values() ?? []) {

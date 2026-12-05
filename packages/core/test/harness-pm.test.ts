@@ -31,8 +31,6 @@ const tool = (name: string, args: Record<string, unknown> = {}) => ({
 const turn = (id: string, ...actions: unknown[]) => [
   [init(id), ...actions, assistantText('Step complete', 100), result('Step complete')],
 ];
-const secretaryEscalation = () =>
-  turn('secretary-thread', tool('escalate_pm', { message: 'Worker needs direct PM review.' }));
 const spec = () =>
   turn(
     'pm-thread',
@@ -131,7 +129,6 @@ it('dispatches after approval and waits for user confirmation after PM acceptanc
       { __write: { path: 'greeting.txt', content: 'hello\n' } },
       { __commit: 'feat: add greeting' },
     ),
-    secretaryEscalation(),
     turn('pm-thread', accept()),
   ]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
@@ -146,11 +143,7 @@ it('dispatches after approval and waits for user confirmation after PM acceptanc
   expect(harness.store.lastEvent(task.id, 'pm_acceptance')?.data).toMatchObject({
     summary: 'Greeting complete.',
   });
-  expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual([
-    'pm',
-    'worker',
-    'secretary',
-  ]);
+  expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual(['pm', 'worker']);
   harness.completeTask(task.id);
   await harness.waitForCleanup();
   expect(harness.store.getTask(task.id)?.status).toBe('done');
@@ -165,87 +158,6 @@ it('rejects an attempted dispatch before approval without starting a worker', as
   await harness.waitForIdle();
   expect(pmWork(harness.store, task.id)).toEqual([]);
   expect(harness.store.getTask(task.id)?.status).toBe('failed');
-});
-
-it('runs a secretary CLI for routine approval and wakes the PM only for delivery', async () => {
-  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [
-    spec(),
-    turn(
-      'pm-thread',
-      tool('appoint_secretary', { agentId: 'claude', model: 'small' }),
-      dispatch(),
-      tool('wait'),
-    ),
-    turn(
-      'worker-thread',
-      askBash('check', 'node deploy.js', 'node deploy.js'),
-      askBash('check-again', 'node deploy.js', 'node deploy.js'),
-      assistantText('Checking results', 100),
-      { __write: { path: 'greeting.txt', content: 'hello\n' } },
-      { __commit: 'feat: add greeting' },
-    ),
-    turn(
-      'secretary-thread',
-      tool('permission', {
-        requestId: '$permission',
-        sessionId: '$permission',
-        ts: '$permission',
-        behavior: 'allow',
-        reason: 'Test command is within the approved task.',
-      }),
-      tool('finish_batch', { summary: 'Allowed worker verification.' }),
-    ),
-    secretaryEscalation(),
-    turn('pm-thread', accept()),
-  ]);
-  const task = await harness.createTask({
-    prompt: 'Add greeting',
-    repo,
-    pm: {
-      agentId: 'claude',
-      model: 'large',
-      effort: null,
-      workers: [{ agentId: 'claude', models: [null, 'small'] }],
-    },
-  });
-  await harness.waitForIdle();
-  harness.approveCriteria(task.id);
-  await harness.waitForIdle();
-  expect(harness.store.getTask(task.id)?.status).toBe('review');
-  expect(harness.store.eventsOfKind(task.id, 'pm_turn')).toHaveLength(3);
-  expect(harness.store.getTask(task.id)?.permission.approvalRules).toEqual([
-    expect.objectContaining({
-      toolName: 'Bash',
-      input: { command: 'node deploy.js' },
-      cwd: harness.store.getTask(task.id)!.worktreePath,
-      actor: 'secretary',
-      reusable: true,
-      sourceSessionId: expect.any(String),
-    }),
-  ]);
-  expect(harness.store.eventsOfKind(task.id, 'permission_decision')[0]?.data).toMatchObject({
-    actor: 'secretary',
-    behavior: 'allow',
-    rules: [],
-  });
-  expect(harness.store.eventsOfKind(task.id, 'permission_decision')[1]?.data).toMatchObject({
-    behavior: 'allow',
-    auto: true,
-    sourceRuleId: expect.any(String),
-  });
-  expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual([
-    'pm',
-    'worker',
-    'secretary',
-    'secretary',
-  ]);
-  const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
-  const secretaryRun = runs.find((run) => run.args.includes('--tools'));
-  expect(secretaryRun.args).toContain('small');
-  expect(secretaryRun.args).not.toContain('--resume');
 });
 
 it('resumes the PM for feedback without resending unchanged task rules', async () => {
@@ -532,7 +444,6 @@ it('resumes the same worker for PM-requested fixes', async () => {
       { __write: { path: 'greeting.txt', content: 'hello\n' } },
       { __commit: 'feat: add greeting' },
     ),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('continue_work', { id: '$work', message: 'Use a capital H.' }),
@@ -543,7 +454,6 @@ it('resumes the same worker for PM-requested fixes', async () => {
       { __write: { path: 'greeting.txt', content: 'Hello\n' } },
       { __commit: 'fix: capitalize greeting' },
     ),
-    secretaryEscalation(),
     turn('pm-thread', accept()),
   ]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
@@ -551,17 +461,12 @@ it('resumes the same worker for PM-requested fixes', async () => {
   harness.approveCriteria(task.id);
   await harness.waitForIdle();
   expect(harness.store.getTask(task.id)?.status).toBe('review');
-  expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual([
-    'pm',
-    'worker',
-    'secretary',
-    'secretary',
-  ]);
+  expect(harness.store.listSessions(task.id).map((s) => s.role)).toEqual(['pm', 'worker']);
   const runs = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  expect(runs).toHaveLength(8);
+  expect(runs).toHaveLength(6);
   const correction = runs.find((run) => run.received[0].startsWith('Use a capital H.'));
   expect(correction.args).toContain('worker-thread');
   expect(pmWork(harness.store, task.id)).toHaveLength(1);
@@ -572,7 +477,6 @@ it('wakes the PM to grant a worker permission once without a deadlock', async ()
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('permission', {
@@ -584,7 +488,6 @@ it('wakes the PM to grant a worker permission once without a deadlock', async ()
       }),
       tool('wait'),
     ),
-    secretaryEscalation(),
     turn('pm-thread', accept()),
   ]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
@@ -741,12 +644,7 @@ it('runs nested development branches through real CLIs and integrates them befor
       { __write: { path: 'greeting.txt', content: 'hello\n' } },
       { __commit: 'feat: add greeting' },
     ),
-    turn(
-      'secretary-thread',
-      tool('finish_batch', { summary: 'Child delivered; parent owns integration.' }),
-    ),
     turn('parent-thread', tool('integrate_work', { id: '$work' })),
-    secretaryEscalation(),
     turn('pm-thread', tool('integrate_work', { id: '$work' }), accept()),
   ]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
@@ -774,7 +672,7 @@ it('runs nested development branches through real CLIs and integrates them befor
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  expect(runs).toHaveLength(8);
+  expect(runs).toHaveLength(6);
   expect(runs.filter((run) => run.cwd === work[1]?.worktreePath)).toHaveLength(1);
 });
 
@@ -794,7 +692,6 @@ it('forwards a permission and records the user allowance before waking the PM', 
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js'), {
       __hang: true,
     }),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('forward_permission', {
@@ -860,7 +757,6 @@ it('delivers a user denial and its message to the worker and PM', async () => {
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js'), {
       __hang: true,
     }),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('forward_permission', {
@@ -914,7 +810,6 @@ it('invalidates a forwarded permission when its worker is cancelled and wakes th
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('forward_permission', {
@@ -953,7 +848,6 @@ it('keeps a pending non-forwarded PM permission inaccessible to direct user deci
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
-    secretaryEscalation(),
     turn('pm-thread', tool('ask_user', { message: 'Which greeting?' })),
   ]);
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
@@ -999,7 +893,6 @@ it('invalidates a forwarded permission when the entire task stops', async () => 
     spec(),
     turn('pm-thread', dispatch(), tool('wait')),
     turn('worker-thread', askBash('worker-request', 'node deploy.js', 'node deploy.js')),
-    secretaryEscalation(),
     turn(
       'pm-thread',
       tool('forward_permission', {

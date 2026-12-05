@@ -245,19 +245,13 @@ export const oneTurn = (sessionId: string, ...lines: unknown[]): unknown[][] => 
   [init(sessionId), ...lines, assistantText('Step complete', 100), result('Step complete')],
 ];
 
-/** The secretary passes a worker's delivery on to the PM. */
-export const secretaryEscalation = () =>
-  oneTurn('secretary-thread', pmTool('escalate_pm', { message: 'Worker needs direct PM review.' }));
-
 /**
  * The sessions that take an approved task to review: the PM dispatches a worker, the worker
- * runs `workerLines` (its own `init` first), the secretary escalates its delivery and the PM
- * accepts. `workerLines` must leave the worktree clean.
+ * runs `workerLines` (its own `init` first) and the PM accepts its delivery. `workerLines` must leave the worktree clean.
  */
 export const toReview = (...workerLines: unknown[]): unknown[][][] => [
   oneTurn('pm-thread', ...pmDispatchAndWait()),
   [workerLines],
-  secretaryEscalation(),
   oneTurn('pm-thread', pmAccept()),
 ];
 

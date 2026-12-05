@@ -331,10 +331,6 @@ it('records explicit cancellation so the PM can replace a failed worker', async 
 
 it('releases its task slot when an escalated question outlives the last worker', async () => {
   host.run = async (_task, plan) => {
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       await engine.call('dispatch', { ...input, access: 'readOnly' });
@@ -424,10 +420,6 @@ it('runs PM permission decisions while an orphan branch has no HEAD', async () =
 it('runs a worker from an unborn branch through its first commit', async () => {
   await git(task.worktreePath!, ['checkout', '--orphan', 'fresh-history']);
   host.run = async (_task, plan) => {
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       await engine.call('dispatch', input);
@@ -464,10 +456,6 @@ it('hands shared write access to a child and resumes its parent after child comp
   let parentTurn = 0;
   host.run = async (_task, plan, id) => {
     store.setAgentSessionId(id, id);
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       if (!dispatched) {
@@ -507,16 +495,45 @@ it('hands shared write access to a child and resumes its parent after child comp
   expect(pmWork(store, task.id)[1]?.parentWorkId).toBe(pmWork(store, task.id)[0]?.id);
 });
 
+it("gives the PM no turn for a nested child's delivery", async () => {
+  let pmTurns = 0;
+  let parentTurn = 0;
+  host.run = async (_task, plan, id) => {
+    store.setAgentSessionId(id, id);
+    if (plan.role === 'pm') {
+      pmTurns++;
+      if (pmTurns === 1) {
+        await engine.call('dispatch', input);
+        await engine.call('wait', {});
+      } else if (pmWork(store, task.id).some((w) => w.status !== 'completed')) {
+        await engine.call('wait', {});
+      } else {
+        await engine.call('ask_user', { message: 'Please inspect the result.' });
+      }
+      return outcome;
+    }
+    const work = pmWork(store, task.id).find((w) => w.sessionId === id)!;
+    if (work.parentWorkId) {
+      await git(task.worktreePath!, ['commit', '--allow-empty', '-m', 'feat: complete child work']);
+      return outcome;
+    }
+    parentTurn++;
+    if (parentTurn === 1) {
+      await workerTool(plan, 'dispatch', { ...input, goal: 'Child edit' });
+      await workerTool(plan, 'wait');
+    }
+    return outcome;
+  };
+  await engine.run();
+  expect(pmTurns).toBe(2);
+});
+
 it('lists the children once when a parent worker resumes after child completion', async () => {
   let dispatched = false;
   let parentTurn = 0;
   let resumed = '';
   host.run = async (_task, plan, id) => {
     store.setAgentSessionId(id, id);
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       if (!dispatched) {
@@ -550,10 +567,6 @@ it('lists the children once when a parent worker resumes after child completion'
 
 it('does not allow a read-only worker to delegate write access or PM decisions', async () => {
   host.run = async (_task, plan) => {
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       await engine.call('dispatch', { ...input, access: 'readOnly' });
@@ -575,10 +588,6 @@ it('does not allow a read-only worker to delegate write access or PM decisions',
 
 it('cancels a worker subtree including queued writers', async () => {
   host.run = async (_task, plan, id, signal) => {
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       if (pmWork(store, task.id).length === 0) {
@@ -637,10 +646,6 @@ it('routes a worker escalation to the PM and resumes the same conversation with 
   let workerTurns = 0;
   host.run = async (_task, plan, id) => {
     store.setAgentSessionId(id, id);
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (!dispatched) {
         dispatched = true;
@@ -681,10 +686,6 @@ it('joins multi-level delegated work before each parent completes', async () => 
   let dispatched = false;
   host.run = async (_task, plan, id) => {
     store.setAgentSessionId(id, id);
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (pmQuestion(store, task.id)) return outcome;
       if (!dispatched) {
@@ -745,10 +746,6 @@ it('delegates through real managed CLI processes and resumes only after the chil
   const adapter = new ClaudeCodeAdapter(FAKE_CLAUDE);
   let dispatched = false;
   host.run = async (_task, plan, id, signal) => {
-    if (plan.role === 'secretary') {
-      await workerTool(plan, 'escalate_pm', { message: 'Worker needs direct PM review.' });
-      return outcome;
-    }
     if (plan.role === 'pm') {
       if (!dispatched) {
         dispatched = true;

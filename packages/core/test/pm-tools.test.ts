@@ -87,7 +87,6 @@ it('reports every missing dispatch field before invoking a worker', async () => 
 it.each([
   { caller: false, visible: true },
   { caller: true, visible: false },
-  { caller: 'secretary' as const, visible: false },
 ])('exposes forward_permission only to the PM: $caller', async ({ caller, visible }) => {
   const bridge = await pmTools(tempDir('bridge'), async () => ({}), caller);
   try {

@@ -298,12 +298,11 @@ export const en = {
   },
   team: {
     fullReport: 'Full delivery report',
-    roles: { pm: 'PM', worker: 'Worker', subagent: 'Subagent', secretary: 'Secretary' },
+    roles: { pm: 'PM', worker: 'Worker', subagent: 'Subagent' },
     states: {
       waiting: 'Waiting for routine work',
       awaiting_children: 'Waiting for subagents',
       awaiting_user: 'Waiting for user answer',
-      awaiting_secretary_review: 'Waiting for secretary review',
       awaiting_pm_review: 'Waiting for PM decision',
       awaiting_pm: 'Waiting for PM',
       completed: 'Completed',
@@ -325,8 +324,6 @@ export const en = {
     integrationStatus: 'PM integration status',
     noDependencies: 'Independent work',
     pmDuty: 'Discuss specifications, coordinate delivery, report progress and review results.',
-    secretaryDuty:
-      'Filter worker updates, summarize progress and quote approved instructions; escalate anything uncertain to the PM.',
     parent: 'Reports to',
     expand: 'Expand',
     collapse: 'Collapse',
@@ -910,12 +907,11 @@ export const zhTW: typeof en = {
   },
   team: {
     fullReport: '完整交付報告',
-    roles: { pm: 'PM', worker: 'Worker', subagent: 'Subagent', secretary: '秘書' },
+    roles: { pm: 'PM', worker: 'Worker', subagent: 'Subagent' },
     states: {
       waiting: '等待例行工作',
       awaiting_children: '等待子任務',
       awaiting_user: '等待使用者回答',
-      awaiting_secretary_review: '等待秘書審查',
       awaiting_pm_review: '等待 PM 決策',
       awaiting_pm: '等待 PM 指示',
       completed: '已完成',
@@ -937,7 +933,6 @@ export const zhTW: typeof en = {
     integrationStatus: 'PM 整合處理狀態',
     noDependencies: '無前置相依工作',
     pmDuty: '討論規格、協調交付、回報進度並審查成果。',
-    secretaryDuty: '先過濾 worker 回報、整理進度並引用核准指示；只要不確定就升交 PM 親自處理。',
     parent: '回報對象',
     expand: '展開',
     collapse: '收合',

@@ -47,8 +47,8 @@ function scenario(...sessions: unknown[][][]): void {
 
 /** The PM sends one worker whose session plays `turns`, then accepts its work. */
 function workerScenario(...turns: unknown[][]): void {
-  const [dispatch, , secretary, accept] = toReview();
-  scenario(dispatch!, turns, secretary!, accept!);
+  const [dispatch, , accept] = toReview();
+  scenario(dispatch!, turns, accept!);
 }
 
 async function create() {

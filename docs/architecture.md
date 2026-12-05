@@ -80,8 +80,8 @@ acceptance.
   a model, and optionally a default reasoning effort and a context window. `claude` always exists. Adding a second profile
   (for example the same CLI with another model) needs no code.
 - **Role:** what a session is asked to do: `pm` coordinates the task and talks to the user,
-  `worker` does what the PM dispatched, and `secretary` answers routine worker requests for
-  the PM. Sessions of tasks from older versions may carry retired roles.
+  and `worker` does what the PM dispatched. Sessions of tasks from older versions may carry
+  retired roles, such as the PM's `secretary`.
 
 ## Adding an agent CLI
 

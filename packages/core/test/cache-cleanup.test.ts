@@ -195,7 +195,7 @@ it('completion keeps the branch of a removed worker worktree', async () => {
   expect(await git(task.repoPath, ['branch', '--list', 'hb/worker-1'])).toContain('hb/worker-1');
 });
 
-it('completion removes the reviewer scratch and secretary folders of the task', async () => {
+it('completion removes the reviewer scratch and retired secretary folders of the task', async () => {
   const scratch = path.join(data, 'review-scratch', String(task.id), 'session');
   const secretary = path.join(data, 'pm-secretary', String(task.id));
   await mkdir(scratch, { recursive: true });

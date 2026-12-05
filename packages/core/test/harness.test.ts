@@ -119,14 +119,13 @@ describe('an approved task whose worker delivers', () => {
 
 describe('a worker that crosses the soft threshold', () => {
   it('is asked to wrap up mid-session', async () => {
-    const [dispatch, , secretary, accept] = toReview();
+    const [dispatch, , accept] = toReview();
     scenario(
       dispatch!,
       [
         [init('worker-thread'), assistantText('working', 45_000)],
         [assistantText('Done: parser.', 46_000), result('Done: parser.')],
       ],
-      secretary!,
       accept!,
     );
     const task = await createApprovedTask(harness, {

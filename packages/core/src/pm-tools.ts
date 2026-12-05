@@ -48,37 +48,6 @@ export const PM_TOOLS = [
     ),
   },
   {
-    name: 'appoint_secretary',
-    description:
-      'Appoint one lightweight, permitted local model to handle routine approvals and progress while you sleep. Prefer a fast low-cost model from profiles; keep decisions, dispatch and acceptance yourself. Reappoint to replace a failed secretary.',
-    inputSchema: fields(
-      {
-        agentId: string,
-        model: { type: ['string', 'null'] },
-        effort: { type: ['string', 'null'] },
-      },
-      ['agentId', 'model'],
-    ),
-  },
-  {
-    name: 'reply_worker',
-    description:
-      'Secretary only: answer a simple pending question using a verbatim quote from approved instructions. If uncertain or previously unanswered by a secretary quote, escalate_pm so the PM handles the worker directly.',
-    inputSchema: fields({ ...id, quote: string }, ['id', 'quote']),
-  },
-  {
-    name: 'finish_batch',
-    description:
-      'Secretary only: close this message batch after resolving its permissions and questions. Workers may still be running; do not wait for their assignment, CI or acceptance. Record a concise summary and end your turn.',
-    inputSchema: fields({ summary: string }, ['summary']),
-  },
-  {
-    name: 'escalate_pm',
-    description:
-      'Secretary only: summarize a decision, ambiguity or blocker requiring the PM. End your turn.',
-    inputSchema: fields({ message: string }, ['message']),
-  },
-  {
     name: 'profiles',
     description:
       'Available permitted worker profiles/models with live subscription quota (0–1 utilization; null means unknown), blocked state, and provider-wide activeWork/dispatchedWork counts for this task. Inspect before dispatch to balance suitable work across providers.',
@@ -290,7 +259,7 @@ for await (const line of rl) {
 export async function pmTools(
   dataDir: string,
   call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
-  worker: boolean | 'secretary' = false,
+  worker = false,
 ): Promise<{ server: SessionMcpServer; close: () => Promise<void> }> {
   const token = randomBytes(32).toString('hex');
   const file = path.join(dataDir, `pm-bridge-${randomBytes(8).toString('hex')}.mjs`);
@@ -312,34 +281,18 @@ export async function pmTools(
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       let result: unknown;
       const tools = PM_TOOLS.filter((tool) =>
-        worker === 'secretary'
-          ? ['permission', 'reply_worker', 'finish_batch', 'escalate_pm'].includes(tool.name)
-          : worker
-            ? ![
-                'propose_spec',
-                'ask_user',
-                'permission',
-                'forward_permission',
-                'accept',
-                'handoff',
-                'appoint_secretary',
-                'resolve_integration',
-                'edit_work',
-                'reply_worker',
-                'finish_batch',
-                'escalate_pm',
-              ].includes(tool.name)
-            : !['ask_pm', 'reply_worker', 'finish_batch', 'escalate_pm'].includes(tool.name),
-      ).map((tool) =>
-        worker === 'secretary' && tool.name === 'permission'
-          ? {
-              ...tool,
-              inputSchema: {
-                ...tool.inputSchema,
-                required: ['requestId', 'sessionId', 'ts', 'behavior', 'reason'],
-              },
-            }
-          : tool,
+        worker
+          ? ![
+              'propose_spec',
+              'ask_user',
+              'permission',
+              'forward_permission',
+              'accept',
+              'handoff',
+              'resolve_integration',
+              'edit_work',
+            ].includes(tool.name)
+          : tool.name !== 'ask_pm',
       );
       if (body.method === 'tools/list')
         result = {

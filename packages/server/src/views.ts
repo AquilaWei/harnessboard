@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { pmWork, pmQuestion, pmSecretary } from '@harnessboard/core';
+import { pmWork, pmQuestion } from '@harnessboard/core';
 import type { PricingService } from '@harnessboard/core';
 import type { PmAcceptance } from '@harnessboard/shared';
 import { contextPct, estimateCodexCost, resolveThresholds } from '@harnessboard/shared';
@@ -33,33 +33,7 @@ export function taskView(task: Task, harness: Harness): TaskView {
     sessions.find((s) => s.id === pmTurnSession && s.agentId === task.pm?.agentId) ??
     sessions.findLast((s) => s.role === 'pm' && s.agentId === task.pm?.agentId);
   const works = pmWork(store, task.id);
-  const secretary = pmSecretary(store, task.id);
   const permissions = harness.permissionRequests(task.id);
-  const escalation = store.lastEvent(task.id, 'pm_secretary_escalation')?.data as
-    | {
-        workers?: { id: string; sessionId?: string | null; updatedAt?: number }[];
-        permissions?: PermissionRequest[];
-      }
-    | undefined;
-  const reviewStage = (work: (typeof works)[number]): 'pm' | 'secretary' => {
-    const pending = permissions.filter((p) => p.sessionId === work.sessionId);
-    if (
-      !secretary ||
-      secretary.status === 'failed' ||
-      pending.some(
-        (p) =>
-          p.risk != null ||
-          escalation?.permissions?.some(
-            (e) => e.requestId === p.requestId && e.sessionId === p.sessionId && e.ts === p.ts,
-          ),
-      ) ||
-      escalation?.workers?.some(
-        (w) => w.id === work.id && w.sessionId === work.sessionId && w.updatedAt === work.updatedAt,
-      )
-    )
-      return 'pm';
-    return 'secretary';
-  };
   const activityFor = (sessionId: string | null | undefined) => {
     const progress = sessionId ? store.lastSessionEvent(sessionId, 'pm_progress') : null;
     const tool = sessionId ? store.lastSessionEvent(sessionId, 'tool_use') : null;
@@ -76,28 +50,6 @@ export function taskView(task: Task, harness: Harness): TaskView {
   return {
     ...task,
     operations: harness.taskOperations(task.id),
-    secretary: secretary
-      ? {
-          ...secretary,
-          // Older states also listed them; the session table is complete for all.
-          sessionIds: sessions.filter((s) => s.role === 'secretary').map((s) => s.id),
-          provider: config.agents[secretary.agentId]?.provider ?? secretary.agentId,
-          usage: taskUsage(
-            task.id,
-            store,
-            sessions.filter((s) => s.role === 'secretary'),
-            secretary.status === 'running' && harness.activity(task.id) !== null,
-            Date.now(),
-            true,
-            (model, tokens, reported) =>
-              harness.pricing.modelCost(model, tokens, reported, (message) =>
-                harness.store.getTask(task.id)
-                  ? harness.store.appendEvent(task.id, null, 'pricing', { message })
-                  : undefined,
-              ),
-          ),
-        }
-      : null,
     work: works.map((work) => ({
       ...work,
       provider: config.agents[work.agentId]?.provider ?? work.agentId,
@@ -112,9 +64,9 @@ export function taskView(task: Task, harness: Harness): TaskView {
           }
         : {}),
       ...(permissions.some((p) => p.sessionId === work.sessionId)
-        ? { status: 'awaiting_permission' as const, reviewStage: reviewStage(work) }
+        ? { status: 'awaiting_permission' as const, reviewStage: 'pm' as const }
         : work.status === 'awaiting_pm'
-          ? { reviewStage: reviewStage(work) }
+          ? { reviewStage: 'pm' as const }
           : {}),
       usage: taskUsage(
         task.id,

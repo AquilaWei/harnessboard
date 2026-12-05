@@ -6,7 +6,7 @@ import type { SessionAccess, SessionMcpServer } from './agent.js';
 export interface SessionPlan {
   role: AgentRole;
   agentId: string;
-  /** The PM and its secretary only read; workers edit. */
+  /** The PM only reads; workers edit. */
   access: SessionAccess;
   /** Session to continue; `null` starts a new one. */
   resume: Session | null;

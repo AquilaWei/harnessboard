@@ -25,25 +25,6 @@ export interface PmWorkerProfile {
   models: (string | null)[];
 }
 
-/** PM-appointed coordinator; every batch uses a fresh conversation. */
-export interface PmSecretary {
-  id: string;
-  parentSessionId: string;
-  agentId: string;
-  model: string | null;
-  effort: string | null;
-  status: 'waiting' | 'running' | 'failed';
-  /**
-   * The batch sessions, in order. Stored states keep this empty (older ones listed them);
-   * the task view fills it from the session table.
-   */
-  sessionIds: string[];
-  summary: string | null;
-  updatedAt: number;
-  usage?: TaskUsage;
-  provider?: string;
-}
-
 export type WorkStatus =
   | 'queued'
   | 'running'
@@ -85,7 +66,7 @@ export interface PmWork {
   sessionIds?: string[];
   provider?: string;
   reportedModel?: string | null;
-  reviewStage?: 'secretary' | 'pm';
+  reviewStage?: 'pm';
   activity?: string | null;
   /** The caller's estimate of the run time in minutes; the watchdog deadline derives from it. */
   expectedMinutes?: number;
