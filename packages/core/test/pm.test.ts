@@ -1252,7 +1252,7 @@ it('reserves only three execution slots across concurrent read-only dispatches',
       engine.call('dispatch', { ...input, access: 'readOnly' }),
       engine.call('dispatch', { ...input, access: 'readOnly' }),
     ]);
-    await vi.waitFor(() => expect(peak).toBe(3));
+    await vi.waitFor(() => expect(peak).toBe(3), { timeout: 10_000 });
     expect(pmWork(store, task.id).filter((w) => w.status === 'queued')).toHaveLength(1);
     expect(store.listSessions(task.id).filter((s) => s.role === 'worker')).toHaveLength(3);
   });

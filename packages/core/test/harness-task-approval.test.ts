@@ -27,6 +27,10 @@ beforeEach(async () => {
     repo: makeRepo(),
   });
   taskId = task.id;
+  // Creating a task starts its planning run, and the end of that run drops the task's pending
+  // requests: stop it now, so it can not end in the middle of a test.
+  harness.stopTask(taskId);
+  await harness.waitForIdle();
 });
 afterEach(async () => {
   await harness.shutdown();
