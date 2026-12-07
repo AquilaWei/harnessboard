@@ -260,6 +260,8 @@ export const api = {
     send<unknown>('POST', `/tasks/${id}/reorder`, { beforeId }),
   mergeTask: (id: number) => send<MergeResult>('POST', `/tasks/${id}/merge`),
   chat: (id: number) => request<ChatEntry[]>(`/tasks/${id}/chat`),
+  messageAgent: (id: number, agent: string, message: string) =>
+    send<unknown>('POST', `/tasks/${id}/agents/${encodeURIComponent(agent)}/messages`, { message }),
   sendChat: (id: number, message: string) =>
     send<unknown>('POST', `/tasks/${id}/chat`, { message }),
   legacyTasks: () => request<LegacyTask[]>('/legacy-tasks'),

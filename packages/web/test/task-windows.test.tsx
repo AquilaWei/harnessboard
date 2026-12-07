@@ -9,7 +9,7 @@ it('renders every task with only the last window active', () => {
     <TaskWindows
       windows={[
         { id: 1, tab: 'timeline' },
-        { id: 2, tab: 'chat' },
+        { id: 2, tab: 'team' },
         { id: 3, tab: 'log' },
       ]}
       onFocus={vi.fn()}

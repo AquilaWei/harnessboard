@@ -1000,6 +1000,32 @@ export class Harness {
   }
 
   /**
+   * Gives the user's prompt to one agent of the task's team: `pm` is {@link chat}; a work id
+   * continues that worker's conversation with the prompt. A worker still in its turn gets it
+   * once the turn ends; an idle task is queued so it is delivered. The PM sees the prompt
+   * among the user's messages. Throws on an empty prompt or an unknown work id.
+   */
+  messageAgent(id: number, agent: string, message: string): Task {
+    if (agent === 'pm') return this.chat(id, message);
+    this.assertTaskOperationFree(id);
+    const task = this.requireTask(id);
+    const text = optionalText(message, 'message')?.trim();
+    if (!text) throw new Error('message is empty');
+    if (!pmWork(this.store, id).some((work) => work.id === agent))
+      throw new Error(`task ${id} has no agent ${agent}`);
+    this.store.appendEvent(id, null, 'pm_user_work', { workId: agent, text });
+    const pm = this.pms.get(id);
+    if (pm) {
+      pm.notify('state');
+      return task;
+    }
+    if (task.workspace === 'base') this.assertFolderFree(task);
+    const next = this.setStatus(id, 'queued');
+    this.tick();
+    return next;
+  }
+
+  /**
    * The session `hb open` continues: the PM's latest conversation the agent CLI saved.
    * Null before the PM has started or for an unknown task.
    */

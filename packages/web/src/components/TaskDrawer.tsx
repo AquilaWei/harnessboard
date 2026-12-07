@@ -14,7 +14,6 @@ import type { TaskAction } from '../board';
 import { useLiveEvents, useThrottled } from '../live';
 import { Description } from './Description';
 import { Markdown } from './Markdown';
-import { ChatPanel } from './ChatPanel';
 import { CommitList } from './CommitList';
 import { CriteriaReview } from './CriteriaReview';
 import { DeleteTask } from './DeleteTask';
@@ -29,7 +28,7 @@ import { TaskActionsMenu } from './TaskActionsMenu';
 import type { MenuItem } from './TaskActionsMenu';
 import '../task-content.css';
 
-export type DrawerTab = 'team' | 'timeline' | 'chat' | 'criteria' | 'changes' | 'log' | 'details';
+export type DrawerTab = 'team' | 'timeline' | 'criteria' | 'changes' | 'log' | 'details';
 
 /** A button in the status box: `primary` is the status's main action, `danger` a stop. */
 interface PanelAction extends MenuItem {
@@ -70,7 +69,6 @@ export function TaskDrawer({
       Promise.all([api.task(taskId), api.timeline(taskId)]).then(
         ([detail, steps]) => {
           setTask(detail);
-          if (detail && initialTab === 'timeline' && openedTask.current !== taskId) setTab('chat');
           openedTask.current = taskId;
           setTimeline(steps);
         },
@@ -153,12 +151,11 @@ export function TaskDrawer({
     'team',
     ...(hasCriteria ? (['criteria'] as const) : []),
     'changes',
-    // A chat continues the task's conversation, so there must be one.
-    ...(task?.latestSessionId ? (['chat'] as const) : []),
     'details',
   ];
   // Where a proposal waiting for approval is read and approved.
-  const proposalTab: DrawerTab = task?.pmQuestion?.kind === 'question' ? 'chat' : 'criteria';
+  // A PM question is answered in the PM's terminal on the team tab.
+  const proposalTab: DrawerTab = task?.pmQuestion?.kind === 'question' ? 'team' : 'criteria';
 
   // Each status keeps one or two main actions visible; the rest wait in the More menu.
   const mergeOp = task?.operations?.merge.visible ? task.operations.merge : null;
@@ -359,8 +356,8 @@ export function TaskDrawer({
                 ))}
                 {mergeOp?.reason && <p className="hint">{mergeOp.reason}</p>}
                 {completeOp?.reason && <p className="hint">{completeOp.reason}</p>}
-                {task.latestSessionId && tab !== 'chat' && (
-                  <button type="button" className="btn ghost" onClick={() => setTab('chat')}>
+                {task.latestSessionId && tab !== 'team' && (
+                  <button type="button" className="btn ghost" onClick={() => setTab('team')}>
                     {t('actions.chat')}
                   </button>
                 )}
@@ -394,11 +391,19 @@ export function TaskDrawer({
           ))}
         </div>
         <div className="drawer-body">
-          {tab === 'team' && task && <AgentTeam task={task} events={events} />}
-          {tab === 'timeline' && <Timeline entries={timeline} />}
-          {tab === 'chat' && task && (
-            <ChatPanel task={task} onSent={() => void loadTask()} onError={onError} />
+          {tab === 'team' && task && (
+            <AgentTeam
+              task={task}
+              events={events}
+              initialSelected={task.pmQuestion?.kind === 'question' ? 'pm' : null}
+              onSent={() => {
+                void loadTask();
+                void loadEvents();
+              }}
+              onError={onError}
+            />
           )}
+          {tab === 'timeline' && <Timeline entries={timeline} />}
           {tab === 'criteria' && task && (
             <CriteriaReview task={task} onDone={() => void loadTask()} onError={onError} />
           )}

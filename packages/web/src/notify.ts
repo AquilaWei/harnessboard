@@ -38,7 +38,7 @@ export function newlyWaiting(
 /** The panel tab that shows what a waiting task needs from you. */
 export function openTab(task: TaskView): DrawerTab {
   if (task.permissionRequests?.length) return 'timeline';
-  if (task.pmQuestion?.kind === 'question') return 'chat';
+  if (task.pmQuestion?.kind === 'question') return 'team'; // the PM's terminal
   switch (task.status) {
     case 'review':
       return 'changes';

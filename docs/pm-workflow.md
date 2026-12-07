@@ -62,7 +62,8 @@ hb resume 1
 
 The first specification always requires explicit approval, including supplied criteria.
 Material scope changes use the same approval. Other uncertainties are questions answered
-through Chat; answering a question does not approve a specification.
+in the PM's terminal on the Agent team tab; answering a question does not approve a
+specification.
 
 ```bash
 hb pm 1                             # inspect PM configuration
@@ -140,7 +141,7 @@ Each delegated job records its parent. PM can inspect the whole tree; workers ca
 only their descendants, within their original scope and permitted profile/model pool.
 Read-only workers cannot delegate write access or make PM specification decisions.
 Workers use `ask_pm` for missing information or authorization; the PM answers with
-`continue_work` or asks the user through the existing Chat flow.
+`continue_work` or asks the user, who answers in the PM's terminal.
 
 Dispatch returns immediately. For independent development, PMs and workers use
 `workspace: "branch"` with explicit `writePaths`: repository-relative filenames or directory
@@ -252,7 +253,8 @@ Desktop shows a collapsible tree beside the inspector, with zoom, pan and fit co
 Phones show connected hierarchy cards with bounded indentation; selecting a robot opens
 full-width details. Back preserves the tree's branch state and scroll position. Selection
 survives rotation. Controls support touch and keyboard; status also has text labels.
-Agent details are read-only: send instructions and opinions through the PM Chat.
+Selecting an agent opens its terminal: prompts to the PM go to the task conversation, and
+prompts to a worker continue that worker's conversation after its current turn (the PM is told).
 
 ## Tasks from older versions and validation
 
@@ -280,7 +282,7 @@ Electron upgrade. Check these before release:
   to the parent, and the PM to review the integrated current commit.
 - On a real phone, open Agent team, expand a deep branch, inspect model/token details,
   return and rotate. Expect usable touch controls, retained selection/scroll and no page
-  overflow; PM Chat and approval actions must remain reachable.
+  overflow; the PM terminal and approval actions must remain reachable.
 - In the desktop app, inspect a larger tree with zoom/pan/fit, switch agents and stop the
   task. Expect the whole subtree to stop and old results to remain inspectable.
 - Leave a real worker stuck (for example a command that hangs, or a missing tool it keeps

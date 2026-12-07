@@ -1633,7 +1633,35 @@ th {
   gap: 4px;
 }
 
-/* ---------- chat ---------- */
+/* ---------- agent terminal and chat ---------- */
+
+.agent-terminal {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.terminal-output {
+  max-height: 50vh;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.terminal-input {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-family: var(--mono);
+}
+
+.terminal-input textarea {
+  flex: 1;
+  font-family: inherit;
+}
 
 .chat-log {
   display: flex;
@@ -1690,17 +1718,6 @@ th {
   color: var(--ink-2);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-
-.chat-input {
-  position: sticky;
-  bottom: 0;
-  padding: 8px 0 4px;
-  background: var(--surface);
-}
-
-.chat-input textarea {
-  width: 100%;
 }
 
 /* Phone access: the settings section and the screens a phone sees before it is paired. */

@@ -195,7 +195,7 @@ export const en = {
     markDoneOnly: 'Mark done without merging',
     sendBack: 'Run again',
     copyOpen: 'Copy “open in terminal”',
-    chat: 'Chat',
+    chat: 'Talk to the PM',
     copied: 'Copied',
     close: 'Close',
     more: 'More',
@@ -368,7 +368,6 @@ export const en = {
     changes: 'Changes',
     log: 'Log',
     criteria: 'Criteria',
-    chat: 'Chat',
     details: 'Details',
   },
   usage: {
@@ -401,16 +400,21 @@ export const en = {
     conflicts:
       '{{base}} has conflicting changes in {{files}}. The agent is resolving them; review the result and merge again.',
   },
-  chat: {
-    empty:
-      'Talk to the agent in this task’s conversation. It remembers the work so far and may change files, within the task’s tool rules.',
-    label: 'Message to the agent',
-    placeholder: 'Ask a question or request a change… Slash commands such as /compact work too.',
-    unavailable: 'You can chat once the task has run.',
-    send: 'Send',
-    hint: 'Ctrl+Enter to send',
+  terminal: {
+    label: 'Agent terminal',
+    input: 'Prompt to this agent',
+    emptyPm:
+      'Type to the PM here. It remembers the work so far; its questions are answered here too.',
+    placeholder: 'Type a prompt… Enter to send, Shift+Enter for a new line',
+    unavailable: 'You can write to the PM once the task has run.',
+    hintPm: 'The PM reads your prompt on its next turn.',
+    hintWorker:
+      'Your prompt continues this agent’s conversation once its current turn ends. The PM is told what you wrote.',
+    waiting: 'waiting for its turn to end',
+    delivered: 'delivered',
     ended: 'The reply ended early: {{reason}}',
   },
+
   criteria: {
     reply: 'Latest reply from the agent',
     edit: 'Acceptance criteria to approve',
@@ -819,7 +823,7 @@ export const zhTW: typeof en = {
     markDoneOnly: '只標為完成，不合併',
     sendBack: '再執行一次',
     copyOpen: '複製「在終端機開啟」',
-    chat: '對話',
+    chat: '對 PM 下指令',
     copied: '已複製',
     close: '關閉',
     more: '更多',
@@ -988,7 +992,6 @@ export const zhTW: typeof en = {
     changes: '變更',
     log: '紀錄',
     criteria: '驗收標準',
-    chat: '對話',
     details: '詳細資訊',
   },
   usage: {
@@ -1019,16 +1022,20 @@ export const zhTW: typeof en = {
     merging: '合併中…',
     conflicts: '{{base}} 在 {{files}} 有衝突的修改。agent 正在解決，完成後請檢查結果再合併一次。',
   },
-  chat: {
-    empty:
-      '在這個任務的對話裡直接跟 agent 溝通。它記得目前為止的工作，也可以在任務的工具規則內修改檔案。',
-    label: '給 agent 的訊息',
-    placeholder: '提問或要求修改…也可以使用 /compact 之類的 slash 指令。',
-    unavailable: '任務跑過之後才能對話。',
-    send: '送出',
-    hint: 'Ctrl+Enter 送出',
+  terminal: {
+    label: 'Agent 終端機',
+    input: '給這個 agent 的 prompt',
+    emptyPm: '在這裡對 PM 下指令。它記得目前為止的工作；PM 的提問也在這裡回答。',
+    placeholder: '輸入 prompt…Enter 送出，Shift+Enter 換行',
+    unavailable: '任務跑過之後才能對 PM 下指令。',
+    hintPm: 'PM 會在下一輪讀到你的 prompt。',
+    hintWorker:
+      '你的 prompt 會在這個 agent 目前這一輪結束後，接續它自己的對話。PM 也會知道你說了什麼。',
+    waiting: '等這一輪結束',
+    delivered: '已送達',
     ended: '回覆提早結束：{{reason}}',
   },
+
   criteria: {
     reply: 'Agent 最新的回覆',
     edit: '要確認的驗收標準',

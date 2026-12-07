@@ -76,13 +76,13 @@ describe('safety pause notifications', () => {
   });
 });
 
-it('opens PM questions in the reply conversation', () => {
+it("opens PM questions on the team tab, in the PM's terminal", () => {
   expect(
     openTab({
       ...task(1, 'awaiting_approval'),
       pmQuestion: { kind: 'question', message: 'Install tool?' },
     }),
-  ).toBe('chat');
+  ).toBe('team');
 });
 
 it('notifies for a new forwarded request while a PM already waits and ignores removals', () => {

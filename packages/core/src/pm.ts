@@ -152,6 +152,8 @@ const PM_SYSTEM_PROMPT = [
   `projectSetup:\n${PROJECT_SETUP}`,
 ].join('\n\n');
 
+/** Work that is in its turn or waits on its children: a user prompt to it waits too. */
+const BUSY: PmWork['status'][] = ['queued', 'running', 'awaiting_permission', 'awaiting_children'];
 const active = (w: PmWork) =>
   ['queued', 'running', 'awaiting_permission', 'awaiting_children', 'awaiting_pm'].includes(
     w.status,
@@ -301,7 +303,9 @@ export class PmWorkflow {
           summary:
             'Interrupted before restart. Inspect existing changes; continue this job explicitly. Old permission requests are invalid.',
         });
+      this.deliverUserPrompts();
       while (!this.signal.aborted && !this.paused && !this.accepted) {
+        this.deliverUserPrompts();
         const observed = this.version;
         await this.coordinate(bridge.server);
         this.correction = false;
@@ -317,6 +321,7 @@ export class PmWorkflow {
           ) {
             if (this.version !== reviewed) {
               reviewed = this.version;
+              this.deliverUserPrompts();
               await this.coordinate(bridge.server);
               if (!this.signal.aborted && !this.paused && !this.accepted)
                 this.host.status(this.task.id, 'awaiting_approval');
@@ -385,6 +390,39 @@ export class PmWorkflow {
       this.signal.removeEventListener('abort', cancel);
       if (this.signal.aborted && !['paused_safety', 'waiting_quota'].includes(this.latest.status))
         this.host.status(this.task.id, 'stopped');
+    }
+  }
+
+  /**
+   * Continues each worker the user typed a prompt to (`pm_user_work`, see
+   * `Harness.messageAgent`). A worker still in its turn, or waiting on its children, keeps its
+   * prompt until it is free; one that can not be continued gets a notice instead.
+   */
+  private deliverUserPrompts(): void {
+    const store = this.host.store;
+    const delivered = new Set(
+      store
+        .eventsOfKind(this.task.id, 'pm_user_work_done')
+        .map((event) => (event.data as { eventId: number }).eventId),
+    );
+    for (const event of store.eventsOfKind(this.task.id, 'pm_user_work')) {
+      if (delivered.has(event.id)) continue;
+      const { workId, text } = event.data as { workId: string; text: string };
+      const work = this.works.find((w) => w.id === workId);
+      if (work && (this.controllers.has(work.id) || BUSY.includes(work.status))) continue;
+      let error: string | null = null;
+      try {
+        if (!work) throw new Error('this agent no longer exists');
+        this.continue(
+          { id: workId, message: `The user typed this to you directly:\n${text}` },
+          null,
+        );
+      } catch (err) {
+        error = (err as Error).message;
+      }
+      store.appendEvent(this.task.id, null, 'pm_user_work_done', { eventId: event.id, error });
+      if (error)
+        this.host.notice(this.task.id, `Could not give your prompt to ${workId}: ${error}`);
     }
   }
 
@@ -1172,7 +1210,7 @@ export class PmWorkflow {
     if (work.status === 'awaiting_pm') {
       if (caller) throw new Error('Only the PM may answer an escalation');
       const message = this.text(input, 'message');
-      this.host.store.appendEvent(this.task.id, this.pmSessionId, 'pm_worker_direction', {
+      this.host.store.appendEvent(this.task.id, this.pmSessionId || null, 'pm_worker_direction', {
         workId: work.id,
         message,
       });
@@ -1198,7 +1236,7 @@ export class PmWorkflow {
     const next = this.estimated({ ...work, status: 'queued' as const }, expected);
     const message = this.text(input, 'message');
     if (!caller)
-      this.host.store.appendEvent(this.task.id, this.pmSessionId, 'pm_worker_direction', {
+      this.host.store.appendEvent(this.task.id, this.pmSessionId || null, 'pm_worker_direction', {
         workId: work.id,
         message,
       });
@@ -1927,6 +1965,7 @@ export class PmWorkflow {
       [
         'pm_work',
         'pm_user',
+        'pm_user_work',
         'pm_answered',
         'pm_converted',
         'pm_merge_conflict',

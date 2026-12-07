@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PmWork, StoredEvent, TaskView } from '@harnessboard/shared';
 import { formatDuration } from '@harnessboard/shared';
+import { AgentTerminal } from './AgentTerminal';
 import { Markdown } from './Markdown';
 import { LogView } from './LogView';
 import { UsageSummary } from './UsageSummary';
@@ -50,10 +51,28 @@ function Robot({ role }: { role: Node['role'] }) {
   );
 }
 
-/** The same persistent tree and selection drive desktop and touch layouts. */
-export function AgentTeam({ task, events }: { task: TaskView; events: StoredEvent[] }) {
+interface Props {
+  task: TaskView;
+  events: StoredEvent[];
+  /** The agent selected when the tab opens, e.g. `pm` while the PM asks a question. */
+  initialSelected?: string | null;
+  onSent?: () => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * The same persistent tree and selection drive desktop and touch layouts. Selecting an agent
+ * opens its terminal beside the tree, where the user can type prompts to it.
+ */
+export function AgentTeam({
+  task,
+  events,
+  initialSelected = null,
+  onSent = () => {},
+  onError = () => {},
+}: Props) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialSelected);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [zoom, setZoom] = useState(1);
   const viewport = useRef<HTMLDivElement>(null);
@@ -275,6 +294,15 @@ export function AgentTeam({ task, events }: { task: TaskView; events: StoredEven
                 </button>
               ))}
             </nav>
+            <AgentTerminal
+              key={current.id}
+              task={task}
+              agent={current.id}
+              sessionEvents={events.filter((e) => sessions?.includes(e.sessionId))}
+              events={events}
+              onSent={onSent}
+              onError={onError}
+            />
             <dl className="facts">
               <dt>{t('team.status')}</dt>
               <dd>{status(current.status)}</dd>
@@ -414,13 +442,16 @@ export function AgentTeam({ task, events }: { task: TaskView; events: StoredEven
             )}
             {usage ? <UsageSummary usage={usage} /> : <p>{t('usage.notRecorded')}</p>}
             <p className="hint">{t('team.ownUsage')}</p>
-            <details>
-              <summary>{t('team.events')}</summary>
-              <LogView
-                events={events.filter((e) => sessions?.includes(e.sessionId))}
-                window={task.context?.window ?? 1_000_000}
-              />
-            </details>
+            {/* A worker's terminal already shows its events; the PM's shows the conversation. */}
+            {!current.work && (
+              <details>
+                <summary>{t('team.events')}</summary>
+                <LogView
+                  events={events.filter((e) => sessions?.includes(e.sessionId))}
+                  window={task.context?.window ?? 1_000_000}
+                />
+              </details>
+            )}
           </>
         ) : (
           <p className="hint">{t('team.select')}</p>

@@ -397,6 +397,12 @@ export function createApi(
     return c.json(harness.chat(taskId(c), message));
   });
 
+  // A prompt to one agent of the task's team: `pm` or a work id (see Harness.messageAgent).
+  app.post('/tasks/:id/agents/:agent/messages', async (c) => {
+    const { message } = await c.req.json<{ message: string }>();
+    return c.json(harness.messageAgent(taskId(c), c.req.param('agent'), message ?? ''));
+  });
+
   app.post('/tasks/:id/merge', async (c) => c.json(await harness.mergeTask(taskId(c))));
 
   app.get('/tasks/:id/timeline', (c) => c.json(timeline(taskId(c), harness.store)));

@@ -18,7 +18,6 @@ const api = vi.hoisted(() => ({
   commits: vi.fn(),
 }));
 vi.mock('../src/api', () => ({ api }));
-vi.mock('../src/components/ChatPanel', () => ({ ChatPanel: () => null }));
 vi.mock('../src/live', () => ({ useLiveEvents: () => {}, useThrottled: (fn: () => void) => fn }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -193,14 +192,7 @@ describe('TaskDrawer tabs', () => {
 
   it('when the panel opens expect the tabs in the agreed order with Details last', async () => {
     await renderDrawer(task({}));
-    expect(tabLabels()).toEqual([
-      'Timeline',
-      'Agent team',
-      'Criteria',
-      'Changes',
-      'Chat',
-      'Details',
-    ]);
+    expect(tabLabels()).toEqual(['Timeline', 'Agent team', 'Criteria', 'Changes', 'Details']);
   });
 
   it('when the window was opened on the Log tab expect the timeline shown', async () => {
@@ -212,7 +204,7 @@ describe('TaskDrawer tabs', () => {
 });
 
 describe('TaskDrawer main actions', () => {
-  // Without a session there is no Chat button, so the row shows only the main actions.
+  // Without a session there is no Talk to the PM button, so the row shows only the main actions.
   it.each([
     { status: 'backlog', labels: ['Plan the spec'] },
     { status: 'pending', labels: ['Start'] },
@@ -288,14 +280,21 @@ describe('TaskDrawer main actions', () => {
     expect(mainLabels()).toEqual(['Review criteria']);
   });
 
-  it('when a session exists expect Chat beside the main action', async () => {
+  it('when a session exists expect Talk to the PM beside the main action', async () => {
     await renderDrawer(task({ status: 'pending' }), { initialTab: 'changes' });
-    expect(mainLabels()).toEqual(['Start', 'Chat']);
+    expect(mainLabels()).toEqual(['Start', 'Talk to the PM']);
   });
 
-  it('when a session exists expect the panel to open on the PM chat', async () => {
-    await renderDrawer(task({ status: 'pending' }));
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Chat');
+  it('when Talk to the PM is pressed expect the agent team tab', async () => {
+    await renderDrawer(task({ status: 'pending' }), { initialTab: 'changes' });
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Talk to the PM')!
+        .click(),
+    );
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+      'Agent team',
+    );
   });
 });
 

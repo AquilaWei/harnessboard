@@ -1694,3 +1694,52 @@ it('closes the PM session as an error when its run throws', async () => {
   await engine.run().catch(() => {});
   expect(store.listSessions(task.id).map((session) => session.endReason)).toEqual(['error']);
 });
+
+it('continues a worker with the prompt the user typed to it', async () => {
+  savedWork('w1', 'Greeting drafted');
+  store.appendEvent(task.id, null, 'pm_user_work', { workId: 'w1', text: 'Use a comma' });
+  const prompts: string[] = [];
+  host.run = async (_task, plan) => {
+    if (plan.role === 'worker') prompts.push(plan.prompt);
+    else controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(prompts.join('\n')).toContain('The user typed this to you directly:\nUse a comma');
+});
+
+it('keeps the prompt for a worker that is still in its turn', async () => {
+  const worker = host.run; // keeps the worker running until the task stops
+  let dispatched = false;
+  host.run = async (current, plan, id, signal) => {
+    if (plan.role !== 'pm' || plan.cwd) return worker(current, plan, id, signal);
+    if (!dispatched) {
+      dispatched = true;
+      await engine.call('dispatch', input);
+    }
+    return outcome;
+  };
+  const running = engine.run();
+  await vi.waitFor(() => expect(pmWork(store, task.id)[0]?.status).toBe('running'));
+  const work = pmWork(store, task.id)[0]!;
+  store.appendEvent(task.id, null, 'pm_user_work', { workId: work.id, text: 'Use a comma' });
+  engine.notify('state');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const delivered = store.eventsOfKind(task.id, 'pm_user_work_done');
+  controller.abort();
+  await running;
+  expect(delivered).toEqual([]);
+});
+
+it('tells the user when the agent they typed to no longer exists', async () => {
+  store.appendEvent(task.id, null, 'pm_user_work', { workId: 'gone', text: 'Use a comma' });
+  host.run = async () => {
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(host.notice).toHaveBeenCalledWith(
+    task.id,
+    'Could not give your prompt to gone: this agent no longer exists',
+  );
+});

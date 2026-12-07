@@ -37,7 +37,15 @@ is deprecated and does not prevent automatic discussion.
 - **Task panel:**
   - At the top, the current situation and what you can do about it (for example Merge or
     Mark done). The PM's acceptance report is shown right there.
-  - **Agent team:** the PM and the workers it sent, with what each is doing.
+  - **Agent team:** the PM and the workers it sent, with what each is doing. Select one to
+    open its **terminal** beside the tree: its output and a prompt line (Enter sends,
+    Shift+Enter starts a new line).
+    - The **PM's terminal** is the task conversation: your prompt wakes the PM, also while
+      workers are running, and its questions are answered here. It also copies `hb open <id>`
+      to work in Claude Code itself.
+    - A **worker's or subagent's terminal** shows that agent's log. Your prompt continues its
+      own conversation once its current turn has ended (until then it is shown as waiting),
+      and the PM is told what you wrote.
   - **Timeline:** each session with its role and agent, handoffs, the agreed criteria,
     permission requests and merges.
   - **Changes:** the commits on the task branch (open one for its patch), then the diff against the base branch.
@@ -45,9 +53,6 @@ is deprecated and does not prevent automatic discussion.
   - **Details:** tokens, estimated cost and time; paths, agents and budget. The cost is the
     CLI's estimate at API prices; a subscription is not charged per token. A task in review or
     done also shows a one-line summary under its status.
-  - **Chat:** talk to the task's PM. Your message wakes it in its own conversation, also
-    while workers are running; its answers and questions appear here.
-    - To work in Claude Code itself, the tab also copies `hb open <id>`.
 - **Models and reasoning effort:** in **New task** and in the task's Details, the PM and
   each worker have a **Reasoning effort** select next to its model. It lists only the levels the
   chosen model offers (with "Profile default", the profile's own model), and each level's
