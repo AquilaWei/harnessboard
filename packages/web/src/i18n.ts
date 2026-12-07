@@ -7,11 +7,8 @@ export const en = {
     title: 'Admin',
     agent: 'Agent profile',
     off: 'Off: fixed names and messages, no price refresh',
-    hint: 'The Admin refreshes the price tables, gives tasks with non-English titles an English branch name, drafts integration commit messages and answers your questions about the board. It works one job at a time and compacts its conversation after each job.',
-    question: 'Ask about Harnessboard or task progress',
-    ask: 'Ask',
-    wait: 'Waiting for answer…',
-    you: 'You:',
+    hint: 'The Admin refreshes the price tables, gives tasks with non-English titles an English branch name, drafts integration commit messages and answers your questions about the board in its chat window (Admin in the header). It works one job at a time and compacts its conversation after each job.',
+    wait: 'Waiting for the Admin…',
     snapshot: 'Based on the task snapshot at {{at}}',
     running: 'Working on: {{kind}}',
     recent: 'Recent jobs',
@@ -24,6 +21,21 @@ export const en = {
       question: 'question',
     },
     outcomes: { done: 'done', failed: 'failed', skipped: 'skipped' },
+  },
+
+  adminChat: {
+    open: 'Admin',
+    title: 'Admin',
+    close: 'Close',
+    input: 'Message to the Admin',
+    placeholder:
+      'Ask about Harnessboard or task progress… Enter to send, Shift+Enter for a new line',
+    off: 'The Admin is off. Choose its agent profile in the settings.',
+    empty:
+      'No messages yet. The Admin answers from a snapshot of the latest tasks; it can not change anything.',
+    hint: 'The Admin works one job at a time: a question waits while it refreshes prices or names a branch.',
+    queued: '({{count}} waiting)',
+    noAnswer: 'No answer: {{reason}}',
   },
 
   repository: {
@@ -640,11 +652,8 @@ export const zhTW: typeof en = {
     title: 'Admin（管理員）',
     agent: 'Agent 設定檔',
     off: '關閉：使用固定名稱與訊息，不更新價目表',
-    hint: '管理員負責更新價目表、為非英文標題的任務取英文分支名、草擬整合時的 commit 訊息，並回答你關於看板的問題。一次處理一件工作，每件工作結束後會自動壓縮對話。',
-    question: '詢問 Harnessboard 操作或任務進度',
-    ask: '提問',
-    wait: '等待回答…',
-    you: '你：',
+    hint: '管理員負責更新價目表、為非英文標題的任務取英文分支名、草擬整合時的 commit 訊息，並在對話視窗（頁首的「管理員」）回答你關於看板的問題。一次處理一件工作，每件工作結束後會自動壓縮對話。',
+    wait: '等待管理員回覆…',
     snapshot: '根據 {{at}} 的任務快照',
     running: '正在處理：{{kind}}',
     recent: '最近的工作',
@@ -657,6 +666,19 @@ export const zhTW: typeof en = {
       question: '問答',
     },
     outcomes: { done: '完成', failed: '失敗', skipped: '略過' },
+  },
+
+  adminChat: {
+    open: '管理員',
+    title: '管理員',
+    close: '關閉',
+    input: '給管理員的訊息',
+    placeholder: '詢問 Harnessboard 操作或任務進度…Enter 送出，Shift+Enter 換行',
+    off: '管理員已關閉，請到設定選擇它的 agent 設定檔。',
+    empty: '還沒有訊息。管理員根據最新任務的快照回答，不會更動任何東西。',
+    hint: '管理員一次只做一件工作：更新價目表或分支命名時，問題會排隊等候。',
+    queued: '（{{count}} 件排隊中）',
+    noAnswer: '沒有回答：{{reason}}',
   },
 
   repository: {

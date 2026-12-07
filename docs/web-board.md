@@ -68,6 +68,9 @@ is deprecated and does not prevent automatic discussion.
   folder, not a repository (with the command to fix it), or no commits yet.
 - **Context meter** while a session runs. It is blue under budget, amber past the wrap-up
   point and red past the limit, with ticks at both.
+- **Admin chat:** **Admin** in the header opens a chat with the
+  [Admin agent](configuration.md): ask about Harnessboard or task progress. Its price
+  refreshes, branch names and commit drafts show as lines between the messages.
 - **Quota:** the header shows the 5-hour usage of each platform you use (Claude, Codex);
   click one for both windows and the pause level. Each platform pauses on its own. Claude
   Code reports usage while it runs; Codex does not, so Harnessboard reads it every minute

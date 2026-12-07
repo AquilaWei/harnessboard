@@ -15,11 +15,13 @@ interface Props {
   version: string | null;
   onNewTask: () => void;
   onSettings: () => void;
+  /** Opens the Admin chat window. */
+  onAdmin: () => void;
   /** Brings the tasks that need you into view. */
   onAttention: () => void;
 }
 
-/** Brand with the server's version, a one-line summary of the board, the quota, and the two global actions. */
+/** Brand with the server's version, a one-line summary of the board, the quota, and the global actions. */
 export function Header({
   running,
   attention,
@@ -28,6 +30,7 @@ export function Header({
   version,
   onNewTask,
   onSettings,
+  onAdmin,
   onAttention,
 }: Props) {
   const { t } = useTranslation();
@@ -63,6 +66,9 @@ export function Header({
         ))}
       </div>
       <div className="header-actions">
+        <button type="button" className="btn" onClick={onAdmin} disabled={!settings}>
+          {t('adminChat.open')}
+        </button>
         <button type="button" className="btn" onClick={onSettings} disabled={!settings}>
           {t('settings')}
         </button>

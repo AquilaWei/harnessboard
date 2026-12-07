@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { PRICING_PROVIDERS } from '@harnessboard/shared';
 import type {
+  AdminChatEntry,
   AdminJob,
   AdminJobKind,
   AdminSettings,
@@ -44,6 +45,7 @@ interface AdminState {
   /** The current conversation's cumulative usage at its last turn, to count only the growth. */
   conversationUsage: TokenCounts | null;
   recent: AdminJob[];
+  chat: AdminChatEntry[];
 }
 
 interface Job {
@@ -62,6 +64,8 @@ interface Job {
 }
 
 const RECENT = 50;
+/** Chat lines kept; older ones drop off (the conversation itself is compacted anyway). */
+const CHAT = 200;
 const MAX_QUESTION = 4000;
 
 const RULES = [
@@ -102,6 +106,7 @@ export class Admin {
       running,
       queued: this.queue.length,
       recent: [...state.recent],
+      chat: [...state.chat],
       jobs: state.jobs,
       tokens: { ...state.tokens },
     };
@@ -183,12 +188,18 @@ export class Admin {
 
   /**
    * Answers the user's question about the board from `tasks`, in the user's language. The
-   * conversation remembers earlier questions. Throws on an empty or oversized question.
+   * conversation remembers earlier questions. The question and the answer, or why there is
+   * none, go to the chat window. Throws on an empty or oversized question.
    */
-  ask(question: string, tasks: AdminTaskSummary[], snapshotAt: string): Promise<string | null> {
+  async ask(
+    question: string,
+    tasks: AdminTaskSummary[],
+    snapshotAt: string,
+  ): Promise<string | null> {
     if (!question.trim() || question.length > MAX_QUESTION)
       throw new Error(`Question must contain 1–${MAX_QUESTION} characters`);
-    return this.enqueue({
+    this.chat({ ts: Date.now(), role: 'user', text: question.trim() });
+    const answer = await this.enqueue<string>({
       kind: 'question',
       summary: question.slice(0, 120),
       prompt: [
@@ -203,6 +214,15 @@ export class Admin {
       timeoutMs: 180_000,
       signal: undefined,
     });
+    if (answer !== null) {
+      this.chat({ ts: Date.now(), role: 'admin', text: answer, snapshotAt });
+      return answer;
+    }
+    // The job's own entry: another job may have finished since.
+    const summary = question.slice(0, 120);
+    const job = this.state().recent.findLast((j) => j.kind === 'question' && j.summary === summary);
+    this.chat({ ts: Date.now(), role: 'error', text: job?.detail ?? 'the Admin could not answer' });
+    return answer;
   }
 
   /** Stops the running job; queued ones resolve with `null`. */
@@ -328,6 +348,11 @@ export class Admin {
     this.save({ ...state, recent: [...state.recent, entry].slice(-RECENT) });
   }
 
+  private chat(entry: AdminChatEntry): void {
+    const state = this.state();
+    this.save({ ...state, chat: [...state.chat, entry].slice(-CHAT) });
+  }
+
   private state(): AdminState {
     return {
       settings: null,
@@ -336,6 +361,7 @@ export class Admin {
       tokens: { ...NO_TOKENS },
       conversationUsage: null,
       recent: [],
+      chat: [],
       ...readJson<Partial<AdminState>>(path.join(this.dir, 'state.json')),
     };
   }

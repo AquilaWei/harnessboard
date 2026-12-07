@@ -24,13 +24,27 @@ export interface AdminJob {
   detail: string;
 }
 
-/** What the settings page shows about the Admin. */
+/**
+ * One line of the Admin chat window, oldest first in {@link AdminView.chat}. `error`: the
+ * Admin could not answer the question before it, and why.
+ */
+export interface AdminChatEntry {
+  ts: number;
+  role: 'user' | 'admin' | 'error';
+  text: string;
+  /** For an answer: when the task snapshot it is based on was taken (ISO 8601). */
+  snapshotAt?: string;
+}
+
+/** What the settings page and the Admin chat window show about the Admin. */
 export interface AdminView {
   settings: AdminSettings;
   /** The job running now, or `null`. */
   running: { kind: AdminJobKind; summary: string; startedAt: number } | null;
   queued: number;
   recent: AdminJob[];
+  /** The chat with the user, kept on the server across restarts. */
+  chat: AdminChatEntry[];
   /** Model turns the Admin has run since its data folder was created. */
   jobs: number;
   /** Tokens those turns used, summed over models. */

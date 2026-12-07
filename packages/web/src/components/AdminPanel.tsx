@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AdminAnswer, AdminSettings, AdminView, AgentInfo } from '@harnessboard/shared';
+import type { AdminSettings, AdminView, AgentInfo } from '@harnessboard/shared';
 import { api } from '../api';
 import { formatTokens } from '../live';
 import { ModelPicker } from './ModelPicker';
@@ -17,37 +17,18 @@ interface Props {
 const SHOWN = 10;
 
 /**
- * The Admin's profile, model and effort (saved with the other settings), its recent jobs,
- * and a box to ask it about the board. Answers stay in page memory only.
+ * The Admin's profile, model and effort (saved with the other settings) and its recent jobs.
+ * Questions go to the Admin chat window in the header.
  */
 export function AdminPanel({ value, agents, onChange, onError }: Props) {
   const { t } = useTranslation();
   const [view, setView] = useState<AdminView | null>(null);
-  const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [answers, setAnswers] = useState<(AdminAnswer & { question: string })[]>([]);
 
   const load = useCallback(
     () => api.admin().then(setView, (e: Error) => onError(e.message)),
     [onError],
   );
   useEffect(() => void load(), [load]);
-
-  const ask = async () => {
-    const text = question.trim();
-    if (!text) return;
-    setAsking(true);
-    try {
-      const answer = await api.askAdmin(text);
-      setAnswers((current) => [...current, { ...answer, question: text }]);
-      setQuestion('');
-    } catch (err) {
-      onError((err as Error).message);
-    } finally {
-      setAsking(false);
-      void load();
-    }
-  };
 
   // Only profiles that run on this computer can be the Admin.
   const local = (agents ?? []).filter((a) => a.profile.sandbox !== 'docker');
@@ -83,30 +64,6 @@ export function AdminPanel({ value, agents, onChange, onError }: Props) {
         )}
       </div>
       <p className="hint">{t('admin.hint')}</p>
-      {answers.map((a) => (
-        <div key={a.snapshotAt}>
-          <p>
-            <strong>{t('admin.you')}</strong> {a.question}
-          </p>
-          <p className="admin-answer">{a.answer}</p>
-          <p className="hint">{t('admin.snapshot', { at: a.snapshotAt })}</p>
-        </div>
-      ))}
-      {/* Not a <form>: this panel sits inside the settings form. */}
-      <div className="row">
-        <label className="field">
-          <span>{t('admin.question')}</span>
-          <textarea
-            rows={2}
-            value={question}
-            disabled={asking}
-            onChange={(e) => setQuestion(e.target.value)}
-          />
-        </label>
-        <button type="button" disabled={asking || !question.trim()} onClick={ask}>
-          {asking ? t('admin.wait') : t('admin.ask')}
-        </button>
-      </div>
       {view && (
         <>
           {view.running && (

@@ -20,6 +20,7 @@ import { NotPaired, PairScreen, UnlockScreen } from './components/PairScreen';
 import { LegacyTasks } from './components/LegacyTasks';
 import { PlanChangeDialog } from './components/PlanChangeDialog';
 import { SettingsDialog } from './components/SettingsDialog';
+import { AdminChat } from './components/AdminChat';
 import { TaskWindows } from './components/TaskWindows';
 import { TaskDrawer } from './components/TaskDrawer';
 import type { DrawerTab } from './components/TaskDrawer';
@@ -68,7 +69,7 @@ export function App() {
   }, [tiling, windows]);
   const setSelected = (value: { id: number; tab: DrawerTab }) =>
     setWindows((current) => [...current.filter((w) => w.id !== value.id), value]);
-  const [dialog, setDialog] = useState<'new' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'new' | 'settings' | 'admin' | null>(null);
   // The draft whose plan button asked what should change.
   const [planAsk, setPlanAsk] = useState<TaskView | null>(null);
   const [phoneTab, setPhoneTab] = useState<PhoneTab>('waiting');
@@ -103,6 +104,8 @@ export function App() {
     setToast(message);
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 4000);
   }, []);
+  // Stable, so a dialog's Escape listener is not added again on every render.
+  const closeDialog = useCallback(() => setDialog(null), []);
   /**
    * Reports a failed call. A 401 for not paired or locked needs no message, the listeners
    * above already swapped the screen.
@@ -261,6 +264,7 @@ export function App() {
         version={version}
         onNewTask={() => setDialog('new')}
         onSettings={() => setDialog('settings')}
+        onAdmin={() => setDialog('admin')}
         onAttention={jumpToAttention}
       />
       <LegacyTasks onMessage={showToast} />
@@ -331,6 +335,7 @@ export function App() {
           }}
         />
       )}
+      {dialog === 'admin' && <AdminChat onClose={closeDialog} onError={showToast} />}
       {planAsk && (
         <PlanChangeDialog
           task={planAsk}

@@ -209,9 +209,12 @@ set in **Settings → Admin** or in `config.json`:
 - **Off:** `"agentId": null`, or a profile that is missing, runs in a sandbox or waits for
   quota, skips every job: prices keep their last values, branches stay `hb/<id>`, the fixed
   commit message is used and questions are refused.
-- **Questions:** ask in **Settings → Admin**. The Admin answers from a snapshot of the latest
-  50 tasks (ids, titles, short goals, states, update times) and remembers earlier questions
-  in its conversation. Answers stay in page memory.
+- **Chat window:** **Admin** in the board header opens the Admin's chat. Ask about
+  Harnessboard or task progress; Enter sends, Shift+Enter starts a new line. The Admin
+  answers from a snapshot of the latest 50 tasks (ids, titles, short goals, states, update
+  times) and only explains: it can not change anything. The last 200 messages are kept in
+  `admin/state.json` across restarts, with the upkeep jobs shown between them. A question
+  waits while another job runs.
 - **Job list and tokens:** the settings page lists the recent jobs with their outcome and the
   tokens the Admin used. Its state is kept in `admin/` in the data directory.
 

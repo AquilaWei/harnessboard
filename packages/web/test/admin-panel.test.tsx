@@ -39,7 +39,6 @@ const api = vi.hoisted(() => ({
       tokens: { input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 },
     }),
   ),
-  askAdmin: vi.fn(),
   agents: vi.fn(),
   agentModels: vi.fn(),
   setAgentEffort: vi.fn(),
@@ -137,18 +136,5 @@ describe('Settings: Admin', () => {
       model: null,
       effort: null,
     });
-  });
-
-  it("shows the Admin's answer to a question", async () => {
-    api.askAdmin.mockResolvedValue({ answer: 'Task #3 is running.', snapshotAt: 'T1' });
-    await open();
-    const box = panel().querySelector('textarea')!;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-      setter.call(box, 'What is running?');
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => panel().querySelector<HTMLButtonElement>('button')!.click());
-    expect(panel().textContent).toContain('Task #3 is running.');
   });
 });

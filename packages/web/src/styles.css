@@ -1720,6 +1720,18 @@ th {
   overflow-wrap: anywhere;
 }
 
+/* The Admin chat window: a taller terminal in a dialog. */
+.admin-chat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.admin-chat .terminal-output {
+  height: 60vh;
+  max-height: none;
+}
+
 /* Phone access: the settings section and the screens a phone sees before it is paired. */
 .serve-command {
   display: flex;

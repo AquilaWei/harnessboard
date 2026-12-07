@@ -168,8 +168,35 @@ it('answers a question with the task snapshot in the job message', async () => {
   expect(runs[0]!.prompt).toContain('"title":"Login"');
 });
 
-it('refuses an empty question', () => {
-  expect(() => admin.ask('  ', [], '2026-12-07T00:00:00.000Z')).toThrow(/Question must contain/);
+it('refuses an empty question', async () => {
+  await expect(admin.ask('  ', [], '2026-12-07T00:00:00.000Z')).rejects.toThrow(
+    /Question must contain/,
+  );
+});
+
+it('keeps the question and its answer in the chat', async () => {
+  turns = [async (call) => void (await call('answer', { text: '#3 is running.' }))];
+  await admin.ask('What runs?', [], '2026-12-07T00:00:00.000Z');
+  expect(admin.view().chat).toMatchObject([
+    { role: 'user', text: 'What runs?' },
+    { role: 'admin', text: '#3 is running.', snapshotAt: '2026-12-07T00:00:00.000Z' },
+  ]);
+});
+
+it('puts why there is no answer in the chat', async () => {
+  config.admin = { agentId: null, model: null, effort: null };
+  await admin.ask('What runs?', [], '2026-12-07T00:00:00.000Z');
+  expect(admin.view().chat.at(-1)).toMatchObject({
+    role: 'error',
+    text: 'the Admin is turned off in the settings',
+  });
+});
+
+it('keeps the chat across a restart', async () => {
+  turns = [async (call) => void (await call('answer', { text: '#3 is running.' }))];
+  await admin.ask('What runs?', [], '2026-12-07T00:00:00.000Z');
+  build();
+  expect(admin.view().chat).toHaveLength(2);
 });
 
 it('counts the tokens of its turns', async () => {
