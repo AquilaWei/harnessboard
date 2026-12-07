@@ -1699,9 +1699,12 @@ it('continues a worker with the prompt the user typed to it', async () => {
   savedWork('w1', 'Greeting drafted');
   store.appendEvent(task.id, null, 'pm_user_work', { workId: 'w1', text: 'Use a comma' });
   const prompts: string[] = [];
+  // The worker starts in the background: stop the task once it has, not on the PM's turn.
   host.run = async (_task, plan) => {
-    if (plan.role === 'worker') prompts.push(plan.prompt);
-    else controller.abort();
+    if (plan.role === 'worker') {
+      prompts.push(plan.prompt);
+      controller.abort();
+    }
     return outcome;
   };
   await engine.run();
