@@ -242,9 +242,13 @@ export class Security {
     await this.exclusive(() => this.handOffIfStale());
   }
 
-  /** Stops a running turn; queued requests go to the user. */
-  stop(): void {
+  /**
+   * Stops a running turn; queued requests go to the user. Resolves once the running batch has
+   * settled, so nothing writes to the store after the harness closes it.
+   */
+  async stop(): Promise<void> {
     this.stopped.abort();
+    while (this.busy) await new Promise((r) => setTimeout(r, 20));
   }
 
   private async pump(): Promise<void> {
@@ -322,7 +326,8 @@ export class Security {
         pendingHandoff: result.agentSessionId ? null : state.pendingHandoff,
         batches: this.state().batches + 1,
       });
-      if (!result.completed)
+      // A turn stopped by shutdown is not a failure worth a notice.
+      if (!result.completed && !this.stopped.signal.aborted)
         this.host.notice(`Security turn failed: ${result.detail ?? 'unknown'}`, tasks);
       settle(
         result.completed

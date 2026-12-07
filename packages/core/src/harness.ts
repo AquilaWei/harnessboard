@@ -370,10 +370,10 @@ export class Harness {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const ids = [...this.running.keys()];
-    this.security.stop();
+    const security = this.security.stop();
     this.admin.stop();
     for (const controller of this.running.values()) controller.abort();
-    await this.waitForIdle(ids);
+    await Promise.all([security, this.waitForIdle(ids)]);
     await this.cleanupQueue;
     await this.pricing.close();
   }
