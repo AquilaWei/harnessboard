@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { draftCommit } from './localai-drafts.js';
-import type { LocalAiService } from './localai.js';
+import type { Admin } from './admin.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -78,8 +77,8 @@ interface WorkerObservation {
 }
 
 export interface PmHost {
-  /** The server-owned queue; absent in hosts without optional local helpers. */
-  localAi?: LocalAiService;
+  /** Drafts integration commit messages; without it the fixed message is used. */
+  admin?: Pick<Admin, 'commit'>;
   store: Store;
   config: HarnessConfig;
   run(
@@ -101,6 +100,8 @@ export interface PmHost {
 
 /** Keeps a handoff brief a small part of the new conversation's first prompt. */
 const HANDOFF_LIMIT = 12_000;
+/** How long an integration waits for the Admin's commit draft before using the fixed message. */
+const COMMIT_DRAFT_MS = 120_000;
 
 const handoffPrompt = (reason: string) =>
   [
@@ -1008,14 +1009,15 @@ export class PmWorkflow {
             instruction:
               'PM: use resolve_integration with verification and reason to repair this branch exclusively, then retry integration. A parent worker should continue the same child.',
           };
-        const draft = this.host.localAi
-          ? await draftCommit(
-              this.host.localAi,
+        // Bounded, queue wait included: integration must not wait long on an optional draft.
+        const draft = this.host.admin
+          ? await this.host.admin.commit(
               work.goal,
               await spanPaths(target, {
                 from: await mergeBase(target, delivered),
                 to: delivered,
               }),
+              AbortSignal.timeout(COMMIT_DRAFT_MS),
             )
           : null;
         changelogDraft = draft?.changelogDraft;

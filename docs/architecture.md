@@ -86,6 +86,11 @@ acceptance.
   permission requests the fixed rules leave open (`core/src/security.ts`, see
   [Security](security.md)). The requests themselves wait in `core/src/permission-desk.ts`,
   which applies the fixed rules and passes on what is left to Security, then to the user.
+- **Admin:** a second global agent for upkeep: price tables, branch names, integration
+  commit drafts and the user's questions (`core/src/admin.ts`, see
+  [configuration](configuration.md#config-files-agents-and-permissions)). Its jobs run one at a
+  time in one conversation that is compacted after each job. Both global agents run through
+  `Harness.runGlobalAgent` in read-only sessions whose only tools are their own.
 
 ## Adding an agent CLI
 

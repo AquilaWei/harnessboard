@@ -7,7 +7,7 @@ export * from './config.js';
 export * from './folders.js';
 export * from './guidelines.js';
 export * from './harness.js';
-export * from './localai.js';
+export * from './admin.js';
 export * from './models.js';
 export * from './process.js';
 export * from './providers.js';

@@ -32,7 +32,7 @@ export function useLiveEvents(onEvent: (event: HarnessEvent) => void): void {
       source?.close();
       const current = new EventSource(eventsUrl());
       source = current;
-      for (const type of ['agent', 'task', 'deleted', 'harness', 'quota', 'localAi'])
+      for (const type of ['agent', 'task', 'deleted', 'harness', 'quota'])
         current.addEventListener(type, listener);
       current.addEventListener('error', () => {
         if (current.readyState !== CLOSED) return;

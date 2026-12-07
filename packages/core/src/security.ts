@@ -12,13 +12,13 @@ import type {
 } from '@harnessboard/shared';
 import { SECURITY_FLOOR, contextPct } from '@harnessboard/shared';
 import type { RunUsage, TokenCounts } from '@harnessboard/shared';
-import type { SessionMcpServer } from './agent.js';
 import type { HarnessConfig } from './config.js';
+import { NO_TOKENS, addGrowth } from './global-agent.js';
+import type { GlobalAgentRun, GlobalAgentRunResult } from './global-agent.js';
 import type { BridgeTool } from './pm-tools.js';
 import { toolBridge } from './pm-tools.js';
 import { riskOf } from './risk.js';
 import { commandSegments, expandHome, insideAny, isInside, words } from './shell.js';
-import { cumulativeGrowth } from './token-watch.js';
 
 /** One permission request, with what Security needs to judge it. */
 export interface SecurityRequest {
@@ -45,28 +45,8 @@ export interface SecurityAnswer {
 }
 
 /** One Security model turn, run by the harness. */
-export interface SecurityRun {
-  agentId: string;
-  model: string | null;
-  effort: string | null;
-  prompt: string;
-  /** The CLI's session id to continue, or `null` for a new conversation. */
-  resume: string | null;
-  cwd: string;
-  mcpServers: Record<string, SessionMcpServer>;
-}
-
-export interface SecurityRunResult {
-  /** The turn ended normally. */
-  completed: boolean;
-  /** Why it did not, for the notice. */
-  detail: string | null;
-  agentSessionId: string | null;
-  contextTokens: number;
-  contextWindow: number;
-  /** The conversation's usage so far, as the CLI reports it (cumulative), or `null`. */
-  usage: TokenCounts | null;
-}
+export type SecurityRun = GlobalAgentRun;
+export type SecurityRunResult = GlobalAgentRunResult;
 
 export interface SecurityHost {
   config: HarnessConfig;
@@ -91,8 +71,6 @@ interface SecurityState {
   /** The current conversation's cumulative usage at its last turn, to count only the growth. */
   conversationUsage: TokenCounts | null;
 }
-
-const NO_TOKENS: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 /** A run's usage summed over its models. */
 export function sumTokens(usage: RunUsage): TokenCounts {
@@ -498,10 +476,11 @@ export class Security {
     if (!usage) return;
     const state = this.state();
     const before = resume ? (state.conversationUsage ?? NO_TOKENS) : NO_TOKENS;
-    const tokens = { ...state.tokens };
-    for (const key of Object.keys(NO_TOKENS) as (keyof TokenCounts)[])
-      tokens[key] += cumulativeGrowth(usage[key], before[key]);
-    this.save({ ...state, tokens, conversationUsage: usage });
+    this.save({
+      ...state,
+      tokens: addGrowth(state.tokens, usage, before),
+      conversationUsage: usage,
+    });
   }
 
   private state(): SecurityState {

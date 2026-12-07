@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { draftSlug } from './localai-drafts.js';
+import { Admin } from './admin.js';
 import { PricingService } from './pricing.js';
-import { LocalAiService } from './localai.js';
 import { cleanTaskCaches } from './cache-cleanup.js';
 import { PmWorkflow, pmQuestion, pmWork, quotaHeld, validatePm } from './pm.js';
 import type { TaskOperations, PmConfig } from '@harnessboard/shared';
@@ -21,6 +20,7 @@ import {
   resolveThresholds,
 } from '@harnessboard/shared';
 import type {
+  AdminAnswer,
   AgentEvent,
   AgentProvider,
   CommitInfo,
@@ -64,7 +64,7 @@ import { QuotaTracker } from './quota-tracker.js';
 import { AgentRegistry, effortOrNull, modelOrNull } from './agent-registry.js';
 import { PermissionDesk } from './permission-desk.js';
 import { Security, sumTokens } from './security.js';
-import type { SecurityRun, SecurityRunResult } from './security.js';
+import type { GlobalAgentRun, GlobalAgentRunResult } from './global-agent.js';
 import type { SessionPlan } from './session-plan.js';
 import {
   addWorktree,
@@ -146,7 +146,6 @@ export class Harness {
   /** Merges in progress by task id, so no `base` task starts in the folder they change. */
   private readonly merging = new Map<number, { repo: string; base: string }>();
   private readonly listeners = new Set<(event: HarnessEvent) => void>();
-  readonly localAi: LocalAiService;
   readonly pricing: PricingService;
   private readonly quotas: QuotaTracker;
   /** The context reading last stored per session, so a repeated one is not stored again. */
@@ -158,6 +157,8 @@ export class Harness {
   private readonly pms = new Map<number, PmWorkflow>();
   /** Decides the permission requests the fixed rules do not settle; one for all tasks. */
   readonly security: Security;
+  /** Refreshes prices, names branches, drafts commits and answers questions; one for all tasks. */
+  readonly admin: Admin;
   private readonly settingsFile: string | null;
   /** The configured agent profiles and their CLIs. */
   readonly agents: AgentRegistry;
@@ -167,11 +168,13 @@ export class Harness {
     readonly store: Store,
     options: HarnessOptions = {},
   ) {
-    this.localAi = new LocalAiService(config.localAi, (localAi) =>
-      this.emit({ type: 'localAi', localAi }),
-    );
+    this.admin = new Admin({
+      config,
+      unavailable: (agentId) => this.globalAgentUnavailable(agentId),
+      run: (run, signal) => this.runGlobalAgent(run, signal),
+    });
     this.pricing = new PricingService(
-      this.localAi,
+      this.admin,
       options.settingsFile
         ? path.join(path.dirname(options.settingsFile), 'prices.json')
         : undefined,
@@ -186,8 +189,8 @@ export class Harness {
     this.quotas = new QuotaTracker(config, this.agents, (event) => this.emit(event), store);
     this.security = new Security({
       config,
-      unavailable: (agentId) => this.securityUnavailable(agentId),
-      run: (run, signal) => this.runSecurity(run, signal),
+      unavailable: (agentId) => this.globalAgentUnavailable(agentId),
+      run: (run, signal) => this.runGlobalAgent(run, signal),
       notice: (message, taskIds) => {
         if (!taskIds.length) console.warn(message);
         for (const id of taskIds) if (this.store.getTask(id)) this.notice(id, message);
@@ -266,6 +269,7 @@ export class Harness {
       remoteHosts,
       androidAppFingerprints,
       security: { ...this.config.security },
+      admin: { ...this.config.admin },
     };
   }
 
@@ -367,19 +371,49 @@ export class Harness {
     this.timer = null;
     const ids = [...this.running.keys()];
     this.security.stop();
+    this.admin.stop();
     for (const controller of this.running.values()) controller.abort();
     await this.waitForIdle(ids);
     await this.cleanupQueue;
     await this.pricing.close();
-    await this.localAi.close();
   }
 
-  /** Persist only a registered model; legacy per-purpose defaults remain intact. */
-  async selectLocalAiModel(model: string): Promise<void> {
-    if (!(await this.localAi.models()).includes(model)) throw new Error('Model is not registered');
-    const localAi = { ...this.config.localAi, selectedModel: model };
-    if (this.settingsFile) saveUserConfig({ localAi }, this.settingsFile);
-    this.localAi.selectModel(model);
+  /**
+   * Asks the Admin a question about the board, with a snapshot of the latest 50 tasks. The
+   * Admin only explains; it has no tools that change anything. Throws on an invalid question
+   * or when the Admin could not answer.
+   */
+  async askAdmin(question: string): Promise<AdminAnswer> {
+    const snapshotAt = new Date().toISOString();
+    const tasks = this.store
+      .listTasks()
+      .slice(-50)
+      .map((task) => ({
+        id: task.id,
+        title: task.title.slice(0, 200),
+        goal: task.prompt.slice(0, 200),
+        status: task.status,
+        updatedAt: task.updatedAt,
+      }));
+    const answer = await this.admin.ask(question, tasks, snapshotAt);
+    if (answer === null)
+      throw new Error(
+        `The Admin could not answer: ${this.admin.unavailable() ?? 'see its job list'}`,
+      );
+    return { answer, snapshotAt };
+  }
+
+  /**
+   * Has the Admin name a task whose title gives no ASCII branch slug. Task creation does not
+   * wait for it: a branch made in the meantime keeps `hb/<id>`, since renaming it would move a
+   * worktree a session may be using.
+   */
+  private async nameTask(id: number, title: string): Promise<void> {
+    const name = await this.admin.name(title);
+    const task = name && this.store.getTask(id);
+    if (!task || task.branch) return;
+    this.store.updateTask(id, name);
+    this.emit({ type: 'task', taskId: id, status: task.status });
   }
 
   subscribe(listener: (event: HarnessEvent) => void): () => void {
@@ -433,10 +467,7 @@ export class Harness {
     const allowedTools = input.allowedTools ?? project.allowedTools ?? DEFAULT_ALLOWED_TOOLS;
     assertToolRules(allowedTools);
     const title = input.title ?? firstLine(input.prompt);
-    const translation =
-      branchName(0, title) === 'hb/0' ? await draftSlug(this.localAi, title) : null;
     const task = this.store.createTask({
-      ...(translation ?? {}),
       pm,
       title,
       prompt: input.prompt,
@@ -456,6 +487,10 @@ export class Harness {
       agents: { implementer: pm.agentId },
     });
     this.emit({ type: 'task', taskId: task.id, status: task.status });
+    if (branchName(0, title) === 'hb/0')
+      void this.nameTask(task.id, title).catch((error: Error) =>
+        console.warn(`Naming task ${task.id} failed: ${error.message}`),
+      );
     return task;
   }
 
@@ -1315,7 +1350,6 @@ export class Harness {
     return {
       running: [...this.running.keys()],
       quotas: this.quotas.all(),
-      localAi: this.localAi.status(),
       quotaPaused: AGENT_PROVIDERS.filter((p) => this.quotas.blocked(p, Date.now())),
       maxConcurrent: this.config.maxConcurrent,
       configFile: this.settingsFile,
@@ -1406,7 +1440,7 @@ export class Harness {
           {
             store: this.store,
             config: this.config,
-            localAi: this.localAi,
+            admin: this.admin,
             run: async (current, plan, sessionId, signal) => {
               const adapter = this.agents.adapterFor(plan.agentId);
               await adapter.ensureReady?.();
@@ -1467,9 +1501,9 @@ export class Harness {
     // Retain old discussion worktrees, including when the user switches back to a folder.
     const relocation = this.store.lastEvent(task.id, 'repository_changed');
     const suffix = relocation ? `-r${relocation.id}` : '';
-    const branch =
-      (task.branchSlug ? `hb/${task.id}-${task.branchSlug}` : branchName(task.id, task.title)) +
-      suffix;
+    // Read again: the Admin may have named the task since `task` was loaded.
+    const slug = this.store.getTask(task.id)?.branchSlug;
+    const branch = (slug ? `hb/${task.id}-${slug}` : branchName(task.id, task.title)) + suffix;
     const dir = worktreePath(this.config.dataDir, task.repoPath, task.id) + suffix;
     await addWorktree(task.repoPath, dir, branch, task.baseRef);
     return this.store.updateTask(task.id, { branch, worktreePath: dir });
@@ -1737,8 +1771,8 @@ export class Harness {
     return outcome;
   }
 
-  /** Why Security can not run on `agentId` right now, or `null` when it can. */
-  private securityUnavailable(agentId: string): string | null {
+  /** Why Security or the Admin can not run on `agentId` right now, or `null` when it can. */
+  private globalAgentUnavailable(agentId: string): string | null {
     const profile = this.config.agents[agentId];
     if (!profile) return `the agent profile "${agentId}" is not configured`;
     if (profile.sandbox === 'docker') return `the agent profile "${agentId}" runs in a sandbox`;
@@ -1747,8 +1781,14 @@ export class Harness {
     return null;
   }
 
-  /** One Security turn: a read-only session with only Security's tools, in its own folder. */
-  private async runSecurity(run: SecurityRun, signal: AbortSignal): Promise<SecurityRunResult> {
+  /**
+   * One Security or Admin turn: a read-only session with only that agent's tools, in its own
+   * folder. With `compactAfter` the conversation is compacted once the turn has ended.
+   */
+  private async runGlobalAgent(
+    run: GlobalAgentRun,
+    signal: AbortSignal,
+  ): Promise<GlobalAgentRunResult> {
     const adapter = this.agents.adapterFor(run.agentId);
     const profile = this.config.agents[run.agentId]!;
     let agentSessionId = run.resume;
@@ -1770,7 +1810,9 @@ export class Harness {
         allowedTools: ['mcp__harnessboard__*'],
         askPermission: false,
       },
-      thresholds: resolveThresholds({}),
+      // A compact threshold of 0% is always reached, so every turn ends with `/compact`.
+      thresholds: { ...resolveThresholds({}), ...(run.compactAfter ? { compactPct: 0 } : {}) },
+      compact: run.compactAfter === true,
       wrapUp: false,
       contextWindow: this.contextWindow(run.agentId),
       signal,

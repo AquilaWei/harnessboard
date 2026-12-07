@@ -442,15 +442,25 @@ describe('quota pause levels per platform', () => {
   });
 });
 
-it('keeps legacy local AI purpose models without introducing a global selection', () => {
+it('ignores the retired localAi key of an old config file', () => {
+  const configFile = path.join(tempDir('cfg'), 'config.json');
+  writeFileSync(configFile, JSON.stringify({ localAi: { enabled: true } }));
+  expect(loadConfig({ configFile, env: {} })).not.toHaveProperty('localAi');
+});
+
+it('turns the Admin on with the default profile and the CLI model', () => {
+  expect(loadConfig({ configFile: path.join(tempDir('cfg'), 'none.json'), env: {} }).admin).toEqual(
+    { agentId: 'claude', model: null, effort: null },
+  );
+});
+
+it('rejects an Admin profile that is not configured', () => {
   const configFile = path.join(tempDir('cfg'), 'config.json');
   writeFileSync(
     configFile,
-    JSON.stringify({ localAi: { enabled: true, models: { slug: 'legacy' } } }),
+    JSON.stringify({ admin: { agentId: 'nope', model: null, effort: null } }),
   );
-  expect(loadConfig({ configFile, env: {} }).localAi).toEqual({
-    enabled: true,
-    command: null,
-    models: { slug: 'legacy', pricing: 'gpt-oss-20b', commit: 'lfm2.5' },
-  });
+  expect(() => loadConfig({ configFile, env: {} })).toThrow(
+    /admin.agentId must name an agent profile/,
+  );
 });

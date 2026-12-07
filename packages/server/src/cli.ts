@@ -408,11 +408,11 @@ program
 
 const pricing = program
   .command('pricing')
-  .description('update Codex and Claude price tables with local AI');
+  .description('update Codex and Claude price tables with the Admin agent');
 
 pricing
   .command('refresh')
-  .description('update user prices from official pricing pages with local AI')
+  .description('update user prices from official pricing pages with the Admin agent')
   .addOption(
     new Option('--provider <provider>', 'price provider')
       .choices(['codex', 'claude'])

@@ -147,8 +147,8 @@ Harnessboard estimates it from a bundled Claude price table the same way.
 bundled tables. Harnessboard writes this file; entries that fail validation are ignored.
 It is updated in two ways:
 
-- **Automatically:** when an estimate meets a model that has no price and
-  [local AI](#config-files-agents-and-permissions) is enabled, Harnessboard refreshes that
+- **Automatically:** when an estimate meets a model that has no price and the
+  [Admin agent](#config-files-agents-and-permissions) is on, Harnessboard refreshes that
   provider's prices (Codex or Claude) from the official pricing page in the background. Each
   provider is tried at most once every 24 hours, failed attempts included. The estimate
   itself never waits: it stays blank until the refresh succeeds, and later estimates use the
@@ -179,64 +179,41 @@ environment < CLI flags.
 - **Per repository:** `.harnessboard.json` with `baseRef`, `allowedTools`, `contextPolicy` and
   `verifyCommand`.
 
-**Local AI (optional):** Harnessboard can ask a local model through
-`localai serve` (LocalAICLI) for small helper jobs. It is off by default and never
-required: when it is disabled, the binary is missing, a request times out or the answer fails
-validation, every flow works exactly as without it.
+**Admin agent:** one global agent, set up like Security, that does Harnessboard's upkeep.
+It runs on an agent profile you choose (default `claude`, with that CLI's own model) and is
+set in **Settings → Admin** or in `config.json`:
 
 ```json
-{
-  "localAi": {
-    "enabled": true,
-    "command": "/opt/localai/bin/localai",
-    "selectedModel": null,
-    "models": { "pricing": "gpt-oss-20b", "slug": "mellum2.1", "commit": "lfm2.5" }
-  }
-}
+{ "admin": { "agentId": "claude", "model": null, "effort": null } }
 ```
 
-- `enabled`: `false` by default.
-- `command`: path of the `localai` binary; `null` (default) looks `localai` up on your PATH.
-- `models`: the model each use case runs. The defaults are shown above; set only the ones you
-  want to change.
-  - `pricing`: extracts prices from the official pricing pages (automatic refresh above and
-    `hb pricing refresh`).
-  - `slug`: when a task title has no usable ASCII slug (a Chinese title, for example), drafts
-    an English title (at most 80 characters) and a branch slug matching `^[a-z0-9-]{1,30}$`.
-    The branch becomes `hb/<id>-<slug>`; the task keeps its original title. The request has a
-    short timeout (6 s, queue wait included) so task creation is never held up; without an
-    answer the branch is `hb/<id>` as before.
-  - `commit`: drafts the integration commit message for delegated work from its goal and
-    file list. It is used only if it is English and matches
-    `^(feat|fix|docs|style|refactor|perf|test|chore): [^\n]{1,72}$`; otherwise the usual
-    `feat: integrate delegated work <id>` message is kept. A CHANGELOG bullet draft is
-    attached to the integration result only and never written to a file.
-- `selectedModel`: the global registered model selected from the header. It applies to questions,
-  pricing, branch naming and commit drafts and is saved for the next launch. Before the first
-  selection, existing purpose models remain effective; questions default to `lfm2.5`.
-- All local AI requests share one sequential queue and an owned `localai serve` process.
-  The first request loads the model; later requests reuse it. After **five minutes with no
-  active or queued work**, Harnessboard stops the service and releases model memory.
-  Questions automatically reload it. A model change waits for active work to finish,
-  then unloads the old model; the panel distinguishes selected and loaded models.
-  Shutdown reaps the service. Unexpected exits show an error; the next request retries.
-  LocalAICLI remote mode is never enabled.
-- **Questions:** the panel answers operation and progress questions using built-in help and
-  a bounded snapshot of up to 50 task IDs, titles, brief goals, states and update times, with a snapshot
-  timestamp. It cannot change tasks or execute commands, and reads no logs or repository.
-  Follow-ups stay in page memory across model unloads, and clear on page refresh.
-  Answers support Markdown. Clear context removes the conversation; Compact context replaces
-  the bounded recent conversation with a model-generated summary for follow-up questions.
-  Compaction preserves the original conversation if it fails; review summaries for lost details. Each question
-  is limited to 4000 characters; the latest 12 messages (up to 16000 characters) form context.
-  Missing information must be acknowledged. Task snapshot IDs/time accompany each answer.
-  Disabled AI, missing binaries, load errors and timeouts leave the rest of the board usable;
-  check the displayed error, fix configuration and retry.
-- **Status chip:** the **Local AI** chip next to the quota in the board header shows
-  Disabled / Binary missing / Not loaded / Loading / Idle / Running / Error, with model,
-  work description and queue length. Open it to select a registered model, ask questions,
-  or inspect errors. Binary paths and legacy purpose defaults are under Details.
-- The design notes are in [docs/plans/local-ai.md](plans/local-ai.md).
+- **Jobs:** refreshing the price tables (automatic and `hb pricing refresh`), giving a task
+  whose title has no ASCII words (a Chinese title, for example) an English title and a branch
+  slug, drafting integration commit messages with a CHANGELOG bullet, and answering your
+  questions about the board.
+- **One job at a time, one conversation:** jobs queue and run as single turns of the same
+  conversation. After **every** job the conversation is compacted (`/compact`), so it stays
+  small until the next one. Changing the profile, model or effort starts a new conversation.
+- **Read-only:** each turn may only call that job's own tool (`submit_prices`, `submit_name`,
+  `submit_commit` or `answer`). It can not run commands, edit files or change tasks. Page text,
+  titles, goals and file names are passed as data.
+- **Every result is validated** before it is used: prices as described under
+  [usage estimates](#usage-estimates), branch slugs against `^[a-z0-9-]{1,30}$` (the branch
+  becomes `hb/<id>-<slug>`; the task keeps its original title), commit messages against
+  `^(feat|fix|docs|style|refactor|perf|test|chore): [^\n]{1,72}$` in English. A rejected
+  result goes back to the Admin with the reason, so it can correct it in the same turn.
+- **Never in the way:** task creation does not wait for the branch name. When the branch is
+  made before the Admin answers, it stays `hb/<id>`. An integration waits at most two
+  minutes for its commit draft, then uses `feat: integrate delegated work <id>`. The CHANGELOG
+  bullet is attached to the integration result only and never written to a file.
+- **Off:** `"agentId": null`, or a profile that is missing, runs in a sandbox or waits for
+  quota, skips every job: prices keep their last values, branches stay `hb/<id>`, the fixed
+  commit message is used and questions are refused.
+- **Questions:** ask in **Settings → Admin**. The Admin answers from a snapshot of the latest
+  50 tasks (ids, titles, short goals, states, update times) and remembers earlier questions
+  in its conversation. Answers stay in page memory.
+- **Job list and tokens:** the settings page lists the recent jobs with their outcome and the
+  tokens the Admin used. Its state is kept in `admin/` in the data directory.
 
 **Agent profiles:** each profile names an agent CLI and how to run it. `claude` always exists.
 Harnessboard looks for the `claude` and `codex` commands on your PATH and points out any that

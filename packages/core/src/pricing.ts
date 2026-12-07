@@ -9,15 +9,20 @@ import type {
   TokenCounts,
   RunUsage,
 } from '@harnessboard/shared';
-import type { LocalAiService } from './localai.js';
 import { userConfigFile } from './config.js';
-import {
-  buildPrompt,
-  diffPrices,
-  formatDiff,
-  parseExtraction,
-  reduceHtml,
-} from './pricing-extraction.js';
+import { diffPrices, formatDiff, parseExtraction, reduceHtml } from './pricing-extraction.js';
+
+/** Reads validated prices from pricing-page text; the Admin is the one in use. */
+export interface PriceReader {
+  /** Why no prices can be read now, or `null`. */
+  unavailable(): string | null;
+  /** The validated prices, or `null` when they could not be read. */
+  prices(
+    provider: PricingProvider,
+    pageText: string,
+    signal?: AbortSignal,
+  ): Promise<Record<string, CodexPrice> | null>;
+}
 
 interface PriceFile {
   providers: Partial<Record<PricingProvider, Record<string, CodexPrice>>>;
@@ -30,7 +35,7 @@ export class PricingService {
   private readonly controller = new AbortController();
   private readonly jobs = new Set<Promise<void>>();
   constructor(
-    private readonly ai: LocalAiService,
+    private readonly reader: PriceReader,
     readonly file = path.join(path.dirname(userConfigFile()), 'prices.json'),
     private readonly loadPage = async (url: string) => {
       const response = await fetch(url, {
@@ -98,7 +103,7 @@ export class PricingService {
   }
 
   private schedule(provider: PricingProvider, event: (message: string) => void): void {
-    if (this.controller.signal.aborted || this.ai.unavailableReason()) return;
+    if (this.controller.signal.aborted || this.reader.unavailable()) return;
     const now = this.now();
     const last = this.data.attempts[provider];
     if (last !== undefined && now - last < 86_400_000) return;
@@ -136,19 +141,17 @@ export class PricingService {
 
   /** Server-only preview: callers cannot supply prompts, pages or extracted rates. */
   async preview(provider: PricingProvider): Promise<PricingPreview> {
-    const unavailable = this.ai.unavailableReason();
+    const unavailable = this.reader.unavailable();
     if (unavailable) throw new Error(unavailable);
     const pages = await Promise.all(
       PRICING_PROVIDERS[provider].urls.map((url) => this.loadPage(url)),
     );
     const text = reduceHtml(pages.join('\n'));
     if (!text) throw new Error('the page has no price text');
-    const result = await this.ai.request('pricing', buildPrompt(text, provider), {
-      timeoutMs: 300_000,
-      signal: this.controller.signal,
-    });
-    if (result.status !== 'ok') throw new Error(result.reason);
-    const prices = parseExtraction(result.answer, this.table(provider), provider);
+    const read = await this.reader.prices(provider, text, this.controller.signal);
+    if (!read) throw new Error('the Admin could not read the prices; see its job list');
+    // Validated again here: whatever the reader returns, only well-formed prices go further.
+    const prices = parseExtraction(JSON.stringify({ models: read }), {}, provider);
     return { provider, prices, diff: formatDiff(diffPrices(this.table(provider), prices)) };
   }
 

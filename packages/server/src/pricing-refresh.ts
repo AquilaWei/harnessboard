@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-export { reduceHtml, refreshPrices } from '@harnessboard/core';
+export { reduceHtml } from '@harnessboard/core';
 import type { PricingProvider } from '@harnessboard/shared';
 import type { ApiClient } from './client.js';
 

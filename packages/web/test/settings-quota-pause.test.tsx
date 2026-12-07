@@ -21,6 +21,16 @@ const api = vi.hoisted(() => ({
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     }),
   ),
+  admin: vi.fn(() =>
+    Promise.resolve({
+      settings: { agentId: 'claude', model: null, effort: null },
+      running: null,
+      queued: 0,
+      recent: [],
+      jobs: 0,
+      tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    }),
+  ),
   agents: vi.fn(),
   agentModels: vi.fn(),
   setAgentEffort: vi.fn(),
@@ -49,6 +59,7 @@ const settings = {
   remoteHosts: [],
   androidAppFingerprints: [],
   security: { agentId: 'claude', model: null, effort: null },
+  admin: { agentId: 'claude', model: null, effort: null },
 } as unknown as Settings;
 
 let root: Root;

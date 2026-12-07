@@ -28,7 +28,7 @@ Every `hb` command and flag, and how merging, working on the base branch and del
 | `hb move <id> [--before <id>]`                                                        | Reorder a task in Pending; without `--before`, put it last           |
 | `hb diff <id>` / `hb open <id>` / `hb done <id>`                                      | Review, take over the PM conversation interactively, finish          |
 | `hb chat <id> <message>`                                                              | Write to the task's PM and print its reply                           |
-| `hb pricing refresh [--provider codex\|claude] [--yes]`                               | Update your Codex or Claude prices with local AI (below)             |
+| `hb pricing refresh [--provider codex\|claude] [--yes]`                               | Update your Codex or Claude prices with the Admin agent (below)      |
 | `hb commits <id>`                                                                     | List the commits on the task branch                                  |
 | `hb merge <id>`                                                                       | Merge a reviewed task into its base (below)                          |
 | `hb delete <id>`                                                                      | Delete a task that is not running (below)                            |
@@ -89,9 +89,9 @@ it. Stop a running task first.
 ## Updating price tables
 
 `hb pricing refresh` updates the prices used for cost estimates. It asks the running server
-(start `hb serve` first), which reads the provider's official pricing page, asks local AI to
-extract the prices, checks the answer strictly and returns what would change. It needs
-[local AI](configuration.md#config-files-agents-and-permissions) enabled in your config.
+(start `hb serve` first), which reads the provider's official pricing page, asks the
+[Admin agent](configuration.md#config-files-agents-and-permissions) to extract the prices,
+checks the answer strictly and returns what would change. It needs the Admin turned on.
 Harnessboard also does this automatically, at most once a day per provider, when it meets a
 model without a price ([usage estimates](configuration.md#usage-estimates)).
 
@@ -112,5 +112,5 @@ hb pricing refresh --yes               # write without asking
 - **Writes only on confirmation:** `y` at the prompt or `--yes`, within 15 minutes of the
   preview. The prices go to your `prices.json` next to the config file, which takes precedence
   over the bundled tables; the repository is not changed.
-- **Without local AI** (disabled, or the `localai` binary is missing) or without a running
+- **Without the Admin** (turned off, or its profile is unavailable) or without a running
   server it prints why, exits with a non-zero code and changes nothing.

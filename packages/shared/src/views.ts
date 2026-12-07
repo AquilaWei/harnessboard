@@ -13,6 +13,7 @@ import type { TaskActivity } from './history.js';
 import type { AgentProvider } from './agents.js';
 import type { QuotaInfo } from './events.js';
 import type { PermissionRequest } from './permissions.js';
+import type { AdminSettings } from './admin.js';
 import type { SecuritySettings } from './security.js';
 import type { SafetyPause, TokenSpikePolicy, TaskUsage } from './usage.js';
 
@@ -129,22 +130,7 @@ export interface PasskeySession {
   session: string;
 }
 
-/** Server-wide optional local AI helper; timestamps are Unix milliseconds. */
-export interface LocalAiStatus {
-  state: 'disabled' | 'missing' | 'idle' | 'running' | 'loading' | 'unloaded' | 'error';
-  /** Resolved binary path, null when missing or disabled. */
-  command: string | null;
-  selectedModel?: string | null;
-  loadedModel?: string | null;
-  servicePid?: number | null;
-  models: Record<string, string>;
-  running: { useCase: string; model: string; startedAt: number } | null;
-  queued: number;
-  lastError: { useCase: string; message: string; at: number } | null;
-}
-
 export interface HarnessStatus {
-  localAi: LocalAiStatus;
   running: number[];
   /** Latest quota snapshot per provider that has reported one. */
   quotas: Partial<Record<AgentProvider, QuotaInfo>>;
@@ -172,6 +158,8 @@ export interface Settings {
   androidAppFingerprints: string[];
   /** The profile, model and effort of the global Security agent; `agentId: null` is off. */
   security: SecuritySettings;
+  /** The profile, model and effort of the global Admin agent; `agentId: null` is off. */
+  admin: AdminSettings;
 }
 
 /** A phone or other remote device paired with the board. */

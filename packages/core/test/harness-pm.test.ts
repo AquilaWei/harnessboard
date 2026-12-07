@@ -67,6 +67,8 @@ beforeEach(() => {
     ...defaultConfig({}),
     dataDir: path.join(dir, 'data'),
     agents: { claude: { provider: 'claude-code', command: FAKE_CLAUDE, model: null } },
+    // The Admin would run the fake CLI too and take sessions meant for the PM and workers.
+    admin: { agentId: null, model: null, effort: null },
   });
 });
 afterEach(async () => {
@@ -81,6 +83,30 @@ it('creates a PM task and waits for explicit specification approval', async () =
   expect(harness.store.getTask(task.id)!.status).toBe('awaiting_approval');
   expect(pmQuestion(harness.store, task.id)?.kind).toBe('spec');
   expect(pmWork(harness.store, task.id)).toEqual([]);
+});
+
+it("names the branch with the Admin's slug when it answers before the branch exists", async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec()]);
+  vi.spyOn(harness.admin, 'name').mockResolvedValue({
+    englishTitle: 'Add a greeting',
+    branchSlug: 'add-greeting',
+  });
+  const task = await harness.createTask({ prompt: '加上問候語', repo });
+  await harness.waitForIdle();
+  expect(harness.store.getTask(task.id)!.branch).toBe(`hb/${task.id}-add-greeting`);
+});
+
+it('keeps hb/<id> when the Admin answers after the branch exists', async () => {
+  process.env.FAKE_CLAUDE_SCENARIO = writeScenario(dir, [spec()]);
+  let answer = (_: { englishTitle: string; branchSlug: string }) => {};
+  vi.spyOn(harness.admin, 'name').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  const task = await harness.createTask({ prompt: '加上問候語', repo });
+  await harness.waitForIdle();
+  answer({ englishTitle: 'Add a greeting', branchSlug: 'add-greeting' });
+  await vi.waitFor(() => expect(harness.admin.name).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(harness.store.getTask(task.id)).toMatchObject({ branch: `hb/${task.id}` });
+  expect(harness.store.getTask(task.id)!.branchSlug).toBeUndefined();
 });
 
 it('starts PM specification in a plain folder without staging existing files', async () => {

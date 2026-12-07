@@ -8,7 +8,6 @@ import { ClaudeCodeAdapter } from '../src/claude-code.js';
 import { runSession } from '../src/runner.js';
 import { DISPATCH_PLAN, FAKE_CLAUDE, init, result, writeScenario } from './helpers.js';
 import { git } from '../src/worktree.js';
-import { LocalAiService } from '../src/localai.js';
 import { Store } from '../src/store.js';
 import { PmWorkflow, pmWork, pmQuestion, validatePm } from '../src/pm.js';
 import type { PmHost } from '../src/pm.js';
@@ -1540,14 +1539,13 @@ it('reserves only five configured execution slots across concurrent read-only di
   expect(peak).toBe(5);
 });
 
-it('uses a validated local commit draft and returns the changelog without writing it', async () => {
+it("uses the Admin's commit draft and returns the changelog without writing it", async () => {
   const { writeFile, readdir } = await import('node:fs/promises');
-  host.localAi = new LocalAiService(host.config.localAi);
-  const draft = vi.spyOn(host.localAi, 'request').mockResolvedValue({
-    status: 'ok',
-    answer: '{"commit":"feat: add greeting","changelog":"- Greeting is available"}',
-    reasoning: '',
-  });
+  const draft = vi.fn(async () => ({
+    commit: 'feat: add greeting',
+    changelogDraft: '- Greeting is available',
+  }));
+  host.admin = { commit: draft };
   host.run = async (_task, plan) => {
     await writeFile(path.join(plan.cwd!, 'greeting.txt'), 'hello');
     await git(plan.cwd!, ['add', 'greeting.txt']);
@@ -1571,9 +1569,9 @@ it('uses a validated local commit draft and returns the changelog without writin
       'feat: add greeting',
     );
     expect(draft).toHaveBeenCalledWith(
-      'commit',
-      expect.stringContaining('"files":["greeting.txt"]'),
-      expect.objectContaining({ timeoutMs: 6_000 }),
+      expect.any(String),
+      ['greeting.txt'],
+      expect.any(AbortSignal),
     );
     expect(await readdir(task.worktreePath!)).not.toContain('CHANGELOG.md');
   });

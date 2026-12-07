@@ -12,13 +12,13 @@ import {
   isModelId,
   resolveThresholds,
 } from '@harnessboard/shared';
-import type { LocalAiConfig } from './localai.js';
 import { MAX_EXPECTED_MINUTES, WATCHDOG_DEFAULTS } from './watchdog.js';
 import type { WatchdogSettings } from './watchdog.js';
 import type {
   AgentProfile,
   AgentProvider,
   ContextPolicy,
+  AdminSettings,
   SecuritySettings,
   TokenSpikePolicy,
 } from '@harnessboard/shared';
@@ -61,14 +61,14 @@ export interface HarnessConfig {
    * `/.well-known/assetlinks.json`. Empty means no app is verified.
    */
   androidAppFingerprints: string[];
-  /** Optional shared local model service (`localai serve`); off unless enabled. */
-  localAi: LocalAiConfig;
   /** PM workflow: when a running worker counts as stuck. No model is involved. */
   pmWatchdog: WatchdogSettings;
   /** PM workflow: how worker results that arrive together are grouped into one PM turn. */
   pmCoalescing: CoalescingSettings;
   /** The global Security agent that decides permission requests the fixed rules do not. */
   security: SecuritySettings;
+  /** The global Admin agent that refreshes prices, names branches and drafts commits. */
+  admin: AdminSettings;
 }
 
 /** Grouping of worker events while two or more managed workers run. */
@@ -92,6 +92,7 @@ export type EditableSettings = Pick<
   | 'remoteHosts'
   | 'androidAppFingerprints'
   | 'security'
+  | 'admin'
 >;
 export const EDITABLE_SETTINGS = [
   'tokenSpike',
@@ -104,6 +105,7 @@ export const EDITABLE_SETTINGS = [
   'remoteHosts',
   'androidAppFingerprints',
   'security',
+  'admin',
 ] as const;
 
 /** A SHA-256 certificate fingerprint as `keytool` prints it: 32 hex bytes joined by colons. */
@@ -148,15 +150,11 @@ export function defaultConfig(env: Env = process.env): HarnessConfig {
     // TODO: docs/plans/android-app.md "After the release key exists" - add the release key's
     // public fingerprint once the user has created the key; CI prints it with each signed APK.
     androidAppFingerprints: [],
-    localAi: {
-      enabled: false,
-      command: null,
-      models: { pricing: 'gpt-oss-20b', slug: 'mellum2.1', commit: 'lfm2.5' },
-    },
     pmWatchdog: { ...WATCHDOG_DEFAULTS },
     pmCoalescing: { maxDelaySeconds: 20, thresholdCap: 3 },
     // The CLI's own default model: no model is chosen for the user.
     security: { agentId: DEFAULT_AGENT, model: null, effort: null },
+    admin: { agentId: DEFAULT_AGENT, model: null, effort: null },
   };
 }
 
@@ -188,16 +186,13 @@ export function loadConfig(
     ...defaults,
     ...fromFile,
     agents: { ...defaults.agents, ...supportedProfiles(fromFile?.agents) },
-    // Nested like agents: a file that only enables local AI keeps the default models.
-    localAi: {
-      ...defaults.localAi,
-      ...fromFile?.localAi,
-      models: { ...defaults.localAi.models, ...fromFile?.localAi?.models },
-    },
     pmWatchdog: { ...defaults.pmWatchdog, ...fromFile?.pmWatchdog },
     pmCoalescing: { ...defaults.pmCoalescing, ...fromFile?.pmCoalescing },
     security: { ...defaults.security, ...fromFile?.security },
+    admin: { ...defaults.admin, ...fromFile?.admin },
   };
+  // Local AI was replaced by the Admin agent; an old file's `localAi` key is left unused.
+  delete (fromUser as unknown as Record<string, unknown>).localAi;
   applyEnv(fromUser, env);
   const merged: HarnessConfig = {
     ...fromUser,
@@ -363,9 +358,9 @@ export function validate(config: HarnessConfig): void {
       'config androidAppFingerprints must be a list of SHA-256 fingerprints (32 hex bytes separated by colons)',
     );
   }
-  validateLocalAi(config.localAi);
   validatePmTuning(config);
-  validateSecurity(config);
+  validateGlobalAgent('security', config.security, config);
+  validateGlobalAgent('admin', config.admin, config);
   if (!config.agents[DEFAULT_AGENT]) {
     throw new Error(`config agents must include "${DEFAULT_AGENT}"`);
   }
@@ -398,16 +393,21 @@ export function validate(config: HarnessConfig): void {
   }
 }
 
-function validateSecurity({ security, agents }: HarnessConfig): void {
-  const { agentId, model, effort } = security ?? {};
+/** Security and the Admin: a profile that runs without a sandbox, or `null` for off. */
+function validateGlobalAgent(
+  key: 'security' | 'admin',
+  settings: SecuritySettings,
+  { agents }: HarnessConfig,
+): void {
+  const { agentId, model, effort } = settings ?? {};
   if (agentId !== null && (typeof agentId !== 'string' || !agents[agentId]))
-    throw new Error('config security.agentId must name an agent profile, or be null for off');
+    throw new Error(`config ${key}.agentId must name an agent profile, or be null for off`);
   if (agentId && agents[agentId]!.sandbox === 'docker')
-    throw new Error('config security.agentId must name a profile that runs without a sandbox');
+    throw new Error(`config ${key}.agentId must name a profile that runs without a sandbox`);
   if (model !== null && (typeof model !== 'string' || !isModelId(model)))
-    throw new Error('config security.model must be a model id or null');
+    throw new Error(`config ${key}.model must be a model id or null`);
   if (effort !== null && (typeof effort !== 'string' || !isEffortId(effort)))
-    throw new Error('config security.effort must be a reasoning effort or null');
+    throw new Error(`config ${key}.effort must be a reasoning effort or null`);
 }
 
 function validatePmTuning({ pmWatchdog: w, pmCoalescing: c }: HarnessConfig): void {
@@ -435,24 +435,6 @@ function validatePmTuning({ pmWatchdog: w, pmCoalescing: c }: HarnessConfig): vo
     throw new Error(
       'config pmCoalescing needs maxDelaySeconds from 0 (off) to 3600 and a whole-number thresholdCap ≥1',
     );
-  }
-}
-
-function validateLocalAi(localAi: LocalAiConfig): void {
-  if (typeof localAi?.enabled !== 'boolean')
-    throw new Error('config localAi.enabled must be true or false');
-  if (localAi.command !== null && (typeof localAi.command !== 'string' || localAi.command === '')) {
-    throw new Error('config localAi.command must be a binary path or null');
-  }
-  if (
-    localAi.selectedModel != null &&
-    (typeof localAi.selectedModel !== 'string' || !localAi.selectedModel.trim())
-  )
-    throw new Error('config localAi.selectedModel must be a model name or null');
-  for (const [useCase, model] of Object.entries(localAi.models ?? {})) {
-    if (typeof model !== 'string' || model.trim() === '') {
-      throw new Error(`config localAi.models.${useCase} must be a model name`);
-    }
   }
 }
 

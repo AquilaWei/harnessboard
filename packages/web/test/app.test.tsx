@@ -71,14 +71,6 @@ const server = (url: string) => {
   if (/^\/api\/tasks\/1\/(events|timeline)\b/.test(url)) return Response.json([]);
   if (url === '/api/status')
     return Response.json({
-      localAi: {
-        state: 'idle',
-        command: '/usr/bin/localai',
-        models: {},
-        running: null,
-        queued: 0,
-        lastError: null,
-      },
       running: [],
       quotas: {},
       quotaPaused: [],
@@ -530,29 +522,6 @@ it('retile windows to fill the viewport after a desktop resize', async () => {
     width: '1280px',
     height: '960px',
   });
-});
-
-it('updates the Header immediately from a localAi live event', async () => {
-  expect(container.textContent).toContain('Local AI: lfm2.5 · Idle');
-  await act(async () =>
-    streams.at(-1)!.emit(
-      'localAi',
-      JSON.stringify({
-        type: 'localAi',
-        localAi: {
-          state: 'running',
-          command: '/usr/bin/localai',
-          models: { slug: 'mellum2.1' },
-          running: { useCase: 'slug', model: 'mellum2.1', startedAt: 0 },
-          queued: 3,
-          lastError: null,
-        },
-      }),
-    ),
-  );
-  expect(container.textContent).toContain(
-    'Local AI: mellum2.1 · Running · Naming a branch · mellum2.1 · Queued: 3',
-  );
 });
 
 it('waits longer to reload the board for agent output than for a task change', async () => {

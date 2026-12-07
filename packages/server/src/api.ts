@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { localAiChatContext } from './localai-chat.js';
 import { randomUUID } from 'node:crypto';
 import { PRICING_PROVIDERS } from '@harnessboard/shared';
 import type { PricingPreview, PricingProvider } from '@harnessboard/shared';
@@ -112,20 +111,12 @@ export function createApi(
 
   app.get('/status', (c) => c.json(harness.status()));
 
-  app.get('/local-ai/models', async (c) => c.json({ models: await harness.localAi.models() }));
-  app.put('/local-ai/model', async (c) => {
-    const { model } = await c.req.json();
-    if (typeof model !== 'string') return c.json({ error: 'Model must be a registered name' }, 400);
-    await harness.selectLocalAiModel(model);
-    return c.json(harness.localAi.status());
-  });
-  app.post('/local-ai/chat', async (c) => {
-    const { question, history = [], mode } = await c.req.json();
-    if (mode !== undefined && mode !== 'compact')
-      return c.json({ error: 'Unknown chat mode' }, 400);
-    const { prompt, snapshotAt, taskIds } = localAiChatContext(harness, question, history, mode);
-    const result = await harness.localAi.request('chat', prompt, { timeoutMs: 180000 });
-    return c.json({ ...result, snapshotAt, taskIds });
+  // Read-only view; the settings are changed with the other settings.
+  app.get('/admin', (c) => c.json(harness.admin.view()));
+  app.post('/admin/ask', async (c) => {
+    const { question } = await c.req.json();
+    if (typeof question !== 'string') return c.json({ error: 'Question must be text' }, 400);
+    return c.json(await harness.askAdmin(question));
   });
 
   const previews = new Map<string, { preview: PricingPreview; expires: number }>();

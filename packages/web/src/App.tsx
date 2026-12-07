@@ -195,10 +195,6 @@ export function App() {
   // Agent output arrives many times a second while tasks run; cards only need its meters.
   const refreshMeters = useThrottled(() => void load(), 3000);
   useLiveEvents((event) => {
-    if (event.type === 'localAi') {
-      setStatus((current) => current && { ...current, localAi: event.localAi });
-      return;
-    }
     // Deleted elsewhere (e.g. `hb delete`): close its panel, which could no longer load.
     if (event.type === 'deleted') setWindows((items) => items.filter((w) => w.id !== event.taskId));
     if (event.type === 'agent') refreshMeters();
