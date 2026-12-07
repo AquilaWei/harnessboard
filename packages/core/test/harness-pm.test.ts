@@ -22,6 +22,9 @@ import {
 let harness: Harness;
 let repo: string;
 let dir: string;
+/** A wait that spans several fake CLI starts (PM, worker, Security): slow on Windows runners. */
+const AGENTS = { timeout: 20_000 };
+
 const tool = (name: string, args: Record<string, unknown> = {}) => ({
   __pm: {
     name,
@@ -728,10 +731,12 @@ it('hands a request Security is unsure about to the user and records the allowan
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
-  await vi.waitFor(() =>
-    expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBe(
-      'Security is unsure: May change files; recommend allowing once.',
-    ),
+  await vi.waitFor(
+    () =>
+      expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBe(
+        'Security is unsure: May change files; recommend allowing once.',
+      ),
+    AGENTS,
   );
   const request = harness.permissionRequests(task.id)[0]!;
   harness.answerPermission(task.id, {
@@ -778,7 +783,10 @@ it('delivers a user denial and its message to the worker', async () => {
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
-  await vi.waitFor(() => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined());
+  await vi.waitFor(
+    () => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined(),
+    AGENTS,
+  );
   const request = harness.permissionRequests(task.id)[0]!;
   harness.answerPermission(task.id, {
     requestId: request.requestId,
@@ -821,7 +829,10 @@ it('invalidates a forwarded permission when its worker is cancelled and wakes th
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
-  await vi.waitFor(() => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined());
+  await vi.waitFor(
+    () => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined(),
+    AGENTS,
+  );
   harness.chat(task.id, 'Cancel the worker.');
   await vi.waitFor(() =>
     expect(harness.store.lastEvent(task.id, 'pm_permission_user')?.data).toMatchObject({
@@ -847,7 +858,7 @@ it("keeps a request Security is still reviewing out of the user's hands", async 
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
-  await vi.waitFor(() => expect(harness.permissionRequests(task.id)).toHaveLength(1));
+  await vi.waitFor(() => expect(harness.permissionRequests(task.id)).toHaveLength(1), AGENTS);
   const request = harness.permissionRequests(task.id)[0]!;
   expect(() =>
     harness.answerPermission(task.id, { requestId: request.requestId, behavior: 'allow' }),
@@ -892,7 +903,10 @@ it('invalidates a forwarded permission when the entire task stops', async () => 
   const task = await harness.createTask({ prompt: 'Add greeting', repo });
   await harness.waitForIdle();
   harness.approveCriteria(task.id);
-  await vi.waitFor(() => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined());
+  await vi.waitFor(
+    () => expect(harness.permissionRequests(task.id)[0]?.forwardNote).toBeDefined(),
+    AGENTS,
+  );
   harness.stopTask(task.id);
   await harness.waitForIdle();
   expect(harness.permissionRequests(task.id)).toEqual([]);

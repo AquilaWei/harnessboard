@@ -70,8 +70,10 @@ describe('routineCommand allows builds and tests inside the task directories', (
     expect(inWorktree("/bin/bash -lc 'cargo test -p core'")).toBe('build');
   });
 
+  // Forward slashes, as typed in Git Bash on Windows: an unquoted backslash is an escape.
   it('writes a log to the temporary folder', () => {
-    expect(inWorktree(`cargo test > ${path.join(os.tmpdir(), 'test.log')} 2>&1`)).toBe('build');
+    const log = path.join(os.tmpdir(), 'test.log').replaceAll('\\', '/');
+    expect(inWorktree(`cargo test > ${log} 2>&1`)).toBe('build');
   });
 });
 
