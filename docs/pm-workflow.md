@@ -34,6 +34,9 @@ narrow the pool. The profile default is initially included. Custom model IDs rem
 available when the platform does not list a model. These controls are also available
 when editing a stopped task's PM configuration.
 Only configured, explicitly permitted worker models can be dispatched.
+**No workers:** leave every profile under **Available workers** unchecked and the PM does
+all of the work itself, with `edit_work` and `continue_work` on its own model. `dispatch` is
+then refused, and the PM reviews its own diff.
 
 ## Worker events
 

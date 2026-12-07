@@ -79,6 +79,20 @@ it('drops unavailable worker profiles and unknown models', () => {
     { agentId: 'claude', models: [null] },
   ]);
 });
+it('keeps a stored empty worker pool, so the PM works alone', () => {
+  expect(sanitizePmConfig({ ...defaultPmConfig(), workers: [] }, agents, catalogs).workers).toEqual(
+    [],
+  );
+});
+it("falls back to the PM's profile when every stored worker went away", () => {
+  expect(
+    sanitizePmConfig(
+      { ...defaultPmConfig(), workers: [{ agentId: 'missing', models: [null] }] },
+      agents,
+      catalogs,
+    ).workers,
+  ).toEqual([{ agentId: 'claude', models: [null] }]);
+});
 it.each(['missing', 'docker', 'offline'])('falls back for unsupported PM %s', (agentId) => {
   const available = [
     ...agents,

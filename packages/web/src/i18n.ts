@@ -440,6 +440,7 @@ export const en = {
     workers: 'Available workers',
     workerHint:
       'Choose the profiles and models agents may use. Delegation follows task needs; independent analysis can run together and edits take turns.',
+    noWorkers: 'No workers: the PM does all of the work itself.',
     workerModels: 'Model to add',
     addModel: 'Add model',
     removeModel: 'Remove',
@@ -1055,6 +1056,7 @@ export const zhTW: typeof en = {
     model: 'PM 模型',
     workers: '可用執行者',
     workerHint: '選擇 agent 可用的平台與模型。依任務需要分工，獨立分析可平行，修改接續進行。',
+    noWorkers: '未選執行者：PM 會自己完成所有工作。',
     workerModels: '選擇要加入的模型',
     addModel: '加入模型',
     removeModel: '移除',

@@ -144,7 +144,7 @@ export function NewTaskDialog({ settings, onClose, onCreated }: Props) {
           <button type="button" className="btn" onClick={onClose}>
             {t('form.cancel')}
           </button>
-          <button className="btn primary" type="submit" disabled={busy || !pm.workers.length}>
+          <button className="btn primary" type="submit" disabled={busy}>
             {t('form.createDiscuss')}
           </button>
         </div>

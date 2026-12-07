@@ -1481,6 +1481,38 @@ it('accepts six workers and rejects zero workers', () => {
   ).toThrow('worker limit');
 });
 
+it('accepts a PM without worker profiles', () => {
+  expect(() => validatePm(host.config, { ...pm, workers: [] })).not.toThrow();
+});
+
+/** The task's PM with no worker profiles, so it works alone. */
+function soloEngine(): void {
+  store.updateTask(task.id, { pm: { ...pm, workers: [] } });
+  engine = new PmWorkflow(host, store.getTask(task.id)!, controller.signal);
+}
+
+it('tells a PM without worker profiles to do the work itself', async () => {
+  soloEngine();
+  let prompt = '';
+  host.run = async (_task, plan) => {
+    prompt = plan.prompt;
+    controller.abort();
+    return outcome;
+  };
+  await engine.run();
+  expect(prompt).toContain('No worker profiles are configured for this task');
+});
+
+it('refuses dispatch when the task has no worker profiles', async () => {
+  soloEngine();
+  await pmTurn(async () => {
+    await expect(engine.call('dispatch', input)).rejects.toThrow(
+      'do the work yourself with edit_work',
+    );
+  });
+  expect(pmWork(store, task.id)).toEqual([]);
+});
+
 it('reports the configured five-worker limit in profiles', async () => {
   store.updateTask(task.id, {
     pm: {

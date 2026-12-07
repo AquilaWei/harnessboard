@@ -70,3 +70,22 @@ it('adds a catalog model to the worker pool and removes it independently', async
     act(() => root.unmount());
   }
 });
+
+it('says the PM works alone when no worker is chosen', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <PmFields
+          agents={agents}
+          value={{ agentId: 'codex', model: null, effort: null, workers: [] }}
+          onChange={() => {}}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('No workers: the PM does all of the work itself.');
+  } finally {
+    act(() => root.unmount());
+  }
+});

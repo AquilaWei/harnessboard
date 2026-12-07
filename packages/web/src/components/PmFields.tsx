@@ -48,6 +48,7 @@ export function PmFields({ agents, value, onChange }: Props) {
       <fieldset>
         <legend>{t('pm.workers')}</legend>
         <p className="hint">{t('pm.workerHint')}</p>
+        {!value.workers.length && <p className="hint">{t('pm.noWorkers')}</p>}
         {agents.map((agent) => {
           const chosen = value.workers.find((w) => w.agentId === agent.id);
           return (

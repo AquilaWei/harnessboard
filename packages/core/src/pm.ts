@@ -120,6 +120,12 @@ const DELEGATION_PLANNING =
 const WORKER_COORDINATION =
   'Delegate only when independent work saves time or context. Keep tightly coupled changes together; small jobs need no subagents. Minimize repeated reading and duplicated context. Never edit a child-owned path while that child is active. You own integration and review of your children. Editing children default to branch workspaces from your current clean committed HEAD; provide explicit non-overlapping writePaths. Use integrate_work for completed direct children before delivery; on conflict continue the child to merge the returned target commit, resolve and test. Only explicitly request a shared writer for a necessary handoff; shared writers still require you to yield.';
 
+/** Sent instead of the worker pool when the task has no worker profiles. */
+const SOLO_RULE =
+  'No worker profiles are configured for this task, so you do all of the work yourself: implement, fix and verify with edit_work and continue_work (they run tests too). dispatch is not available. Ignore the instructions about delegating to and reviewing workers; review your own diff instead.';
+const NO_WORKERS =
+  'No worker profiles are configured for this task; do the work yourself with edit_work and continue_work.';
+
 const PROJECT_SETUP =
   'The selected folder may be a new project with only an empty Git bookkeeping commit. During specification inspect existing files and applicable coding standards. After approval proactively dispatch project setup in the shared workspace: create appropriate .gitignore and required project structure/documentation, verify and commit only project source/configuration. Preserve existing files; never blindly git add all files or commit secrets, dependencies, build outputs or personal settings. Do not ask the user to initialize Git. Create remote repositories or publish only with explicit authorization.';
 
@@ -208,8 +214,8 @@ export function validatePm(config: HarnessConfig, value: PmConfig): void {
     throw new Error('Invalid PM model');
   if (value.effort !== null && (typeof value.effort !== 'string' || !isEffortId(value.effort)))
     throw new Error('Invalid PM effort');
-  if (!Array.isArray(value.workers) || value.workers.length === 0)
-    throw new Error('Select at least one worker profile');
+  // An empty pool is allowed: the PM then does all the work itself (see SOLO_RULE).
+  if (!Array.isArray(value.workers)) throw new Error('Invalid worker profiles');
   for (const worker of value.workers) {
     if (!config.agents[worker.agentId] || !Array.isArray(worker.models) || !worker.models.length)
       throw new Error('Invalid worker profile or empty model list');
@@ -690,6 +696,7 @@ export class PmWorkflow {
       this.latest.pm!.workers.some(
         (w) => w.agentId === agentId && w.models.includes(model as string | null),
       );
+    if (!allowed && !this.latest.pm!.workers.length) throw new Error(NO_WORKERS);
     if (!allowed) throw new Error('Worker profile/model is not permitted');
     if (selfEdit)
       input = { ...input, access: 'edit', workspace: 'branch', effort: this.latest.pm!.effort };
@@ -1894,7 +1901,7 @@ export class PmWorkflow {
     const context = {
       goal: this.task.prompt,
       acceptance: this.latest.acceptance,
-      workers: pm.workers,
+      ...(pm.workers.length ? { workers: pm.workers } : { solo: SOLO_RULE }),
       ...Object.fromEntries(guidelines.map((g) => [`rule:${g.file}`, g.text])),
     };
     const hash = createHash('sha256').update(JSON.stringify(context)).digest('hex');

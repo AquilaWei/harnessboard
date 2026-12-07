@@ -55,7 +55,12 @@ export function sanitizePmConfig(
       model === stored.model && typeof stored.effort === 'string' && isEffortId(stored.effort)
         ? stored.effort
         : null,
-    workers: workers.length ? workers : [{ agentId: agent.id, models: [null] }],
+    // A stored empty pool is a choice (the PM works alone); a pool whose profiles all went
+    // away falls back to the PM's own profile.
+    workers:
+      workers.length || (Array.isArray(stored.workers) && !stored.workers.length)
+        ? workers
+        : [{ agentId: agent.id, models: [null] }],
     dispatchPolicy: {
       strategy: 'costFirst',
       maxWorkers: Number.isFinite(policy?.maxWorkers)
