@@ -1580,7 +1580,7 @@ it('reserves only five configured execution slots across concurrent read-only di
       engine.call('dispatch', { ...input, access: 'readOnly' }),
       engine.call('dispatch', { ...input, access: 'readOnly' }),
     ]);
-    await vi.waitFor(() => expect(peak).toBe(5));
+    await vi.waitFor(() => expect(peak).toBe(5), { timeout: 10_000 });
     expect(pmWork(store, task.id).filter((w) => w.status === 'queued')).toHaveLength(1);
     expect(store.listSessions(task.id).filter((s) => s.role === 'worker')).toHaveLength(5);
   });

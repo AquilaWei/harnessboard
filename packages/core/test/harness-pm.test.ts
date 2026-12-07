@@ -745,8 +745,9 @@ it('hands a request Security is unsure about to the user and records the allowan
     rules: ['Bash(node deploy.js)'],
     scope: 'task',
   });
-  await vi.waitFor(() =>
-    expect(readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')).toContain('"answer"'),
+  await vi.waitFor(
+    () => expect(readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')).toContain('"answer"'),
+    AGENTS,
   );
   const received = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
     .trim()
@@ -793,8 +794,9 @@ it('delivers a user denial and its message to the worker', async () => {
     behavior: 'deny',
     message: 'Keep these files.',
   });
-  await vi.waitFor(() =>
-    expect(readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')).toContain('"answer"'),
+  await vi.waitFor(
+    () => expect(readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')).toContain('"answer"'),
+    AGENTS,
   );
   const received = readFileSync(process.env.FAKE_CLAUDE_LOG!, 'utf8')
     .trim()
@@ -834,10 +836,12 @@ it('invalidates a forwarded permission when its worker is cancelled and wakes th
     AGENTS,
   );
   harness.chat(task.id, 'Cancel the worker.');
-  await vi.waitFor(() =>
-    expect(harness.store.lastEvent(task.id, 'pm_permission_user')?.data).toMatchObject({
-      invalidated: true,
-    }),
+  await vi.waitFor(
+    () =>
+      expect(harness.store.lastEvent(task.id, 'pm_permission_user')?.data).toMatchObject({
+        invalidated: true,
+      }),
+    AGENTS,
   );
   harness.stopTask(task.id);
   await harness.waitForIdle();

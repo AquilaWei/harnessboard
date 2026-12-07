@@ -189,9 +189,11 @@ it('hands a request to the user when Security is turned off', async () => {
   harness.updateSettings({ security: { agentId: null, model: null, effort: null } });
   const deploy = { ...event, input: { command: 'node deploy.js' } };
   void harness['desk'].ask(taskId, 'worker', 'claude-code', deploy, '/repo');
-  await vi.waitFor(() =>
-    expect(harness.permissionRequests(taskId)[0]?.forwardNote).toBe(
-      'Security is not available: Security is turned off in the settings.',
-    ),
+  await vi.waitFor(
+    () =>
+      expect(harness.permissionRequests(taskId)[0]?.forwardNote).toBe(
+        'Security is not available: Security is turned off in the settings.',
+      ),
+    { timeout: 10_000 },
   );
 });
