@@ -1042,6 +1042,22 @@ it('preserves a cancelled branch for explicit recovery', async () => {
   expect(pmWork(store, task.id)[0]?.status).toBe('cancelled');
 });
 
+it('forks a worker branch when the task branch has no title slug', async () => {
+  const { headCommit } = await import('../src/worktree.js');
+  // A task whose title has no ASCII words runs on plain `hb/<id>`.
+  await git(task.worktreePath!, ['checkout', '-b', `hb/${task.id}`]);
+  let directory = '';
+  await pmTurn(async () => {
+    const work = (await engine.call('dispatch', {
+      ...input,
+      workspace: 'branch',
+      writePaths: ['src/'],
+    })) as { worktreePath: string };
+    directory = work.worktreePath;
+  });
+  expect(await headCommit(directory)).toBe(await headCommit(task.worktreePath!));
+});
+
 it('allows a continued branch to inherit integrated sibling files without claiming them', async () => {
   const { writeFile, readFile } = await import('node:fs/promises');
   const { headCommit } = await import('../src/worktree.js');

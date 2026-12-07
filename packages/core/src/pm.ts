@@ -964,7 +964,8 @@ export class PmWorkflow {
     try {
       if (await porcelainStatus(source)) throw new Error('Commit source changes before branching');
       const base = await headCommit(source);
-      work.branch = `hb/${this.task.id}/work-${work.id}`;
+      // Not under `hb/<id>/`: git can not keep `hb/<id>/…` beside a task branch named `hb/<id>`.
+      work.branch = `hb-work/${this.task.id}/${work.id}`;
       work.worktreePath = path.join(
         this.host.config.dataDir,
         'workers',
